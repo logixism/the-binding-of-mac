@@ -19,6 +19,18 @@ and bug works the way it does on PC.
 It runs on desktop and on phones, keeps your saves in the browser, and can
 install mods from the game's own MODS menu.
 
+## On a Mac
+
+This fork also builds a native Apple silicon app from the copy you own on Steam,
+with your Steam saves, achievements, Workshop mods and the game's own online mode:
+
+```sh
+python3 scripts/recomp/macos/build.py
+open output/recomp/macos/Isaac.app
+```
+
+[docs/MACOS.md](docs/MACOS.md) has the requirements and the details.
+
 ## On a phone
 
 <p align="center"><img src="docs/media/phones.webp" width="800" alt="Playing upright and sideways on a phone"></p>
