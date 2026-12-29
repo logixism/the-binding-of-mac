@@ -90,7 +90,7 @@ test('round 94: a sliced job\'s Sleep is a wake time in interactive mode; the fr
   const at = sleep.indexOf('isaac_threads_sleep(ms); }');
   assert.ok(at > 0 && at < sleep.indexOf('isaac_threads_yield(); }'), 'Sleep reports its duration before the slice yields');
   const fn = mod.slice(mod.indexOf('void isaac_threads_sleep(uint32_t ms) {'));
-  assert.ok(/#ifdef ISAAC_WEB\s*extern int isaac_web_yield_enabled\(void\);\s*if \(g_slicing && isaac_web_yield_enabled\(\)\)\s*g_thr\[g_slice_cur\]\.wake_ms = emscripten_get_now\(\) \+ \(double\)ms;\s*#else\s*\(void\)ms;\s*#endif/.test(fn),
+  assert.ok(/#(?:ifdef ISAAC_WEB|elif defined\(ISAAC_WEB\))\s*extern int isaac_web_yield_enabled\(void\);\s*if \(g_slicing && isaac_web_yield_enabled\(\)\)\s*g_thr\[g_slice_cur\]\.wake_ms = emscripten_get_now\(\) \+ \(double\)ms;\s*#else\s*\(void\)ms;\s*#endif/.test(fn),
     'only an interactive (wall-clock) slice records a wake time; deterministic runs keep one slice per frame');
   assert.ok(mod.includes('int isaac_threads_napping(double wake_ms, double now_ms) { return wake_ms > now_ms; }'), 'the decision');
   const slice = mod.slice(mod.indexOf('void isaac_threads_slice(CpuState *restrict cpu) {'));
