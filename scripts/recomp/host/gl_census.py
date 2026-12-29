@@ -20,9 +20,12 @@ Method:
      function as libepoxy's own dispatch code or as caller code. References made
      BY libepoxy's own stubs are not the game calling GL.
 
-Run:  python scripts/recomp/host/gl_census.py
+Run:  python scripts/recomp/host/gl_census.py [--exe PATH]
+The function list is output/recomp/census (run_all.py), so take that first with
+ISAAC_EXE set to the same file.
 """
 
+import argparse
 import bisect
 import json
 import re
@@ -56,6 +59,14 @@ def read_exports(pe):
             "functionCount": n_funcs, "nameCount": n_names}, by_name
 
 
+def open_exe():
+    """The image named by --exe, else pe.py's default ($ISAAC_EXE)."""
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--exe", help="the game executable to measure")
+    path = ap.parse_args().exe
+    return PE(path) if path else PE()
+
+
 def load_functions(pe):
     """Function starts + sizes from the census index (read-only input)."""
     d = json.loads((CENSUS_DIR / "functions.json").read_text(encoding="utf-8"))
@@ -69,7 +80,7 @@ def load_functions(pe):
 
 
 def main():
-    pe = PE()
+    pe = open_exe()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     meta, exports = read_exports(pe)
 

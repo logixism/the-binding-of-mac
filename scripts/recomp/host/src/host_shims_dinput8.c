@@ -73,6 +73,14 @@ static void di8_build_object(void) {
  * (the IID at 0xba1e80) are never written. */
 void imp_dinput8__DirectInput8Create(CpuState *restrict cpu) {
     di8_build_object();
+#ifdef ISAAC_NATIVE
+    /* Two callers (GLFW and Gamepad_init, 0x00a950d2), each with its own cell,
+     * both in the documented argument order. */
+    const uint32_t out = isaac_arg(cpu, 3);
+    if (!isaac_is_guest_range(out, 4u)) { cpu->EAX = 0x80070057u; return; }   /* E_INVALIDARG */
+    isaac_w32(out, DI8_OBJECT_VA);
+    isaac_log("[dinput] DirectInput8Create -> no devices (controllers come through XInput)");
+#else
     /* The game's out-pointer is the fixed global cell 0xc7e2fc (arg3).  Write
      * the fake object there directly; the pointer then survives for the later
      * EnumDevices vtable dispatch (0xa6db57 uses [0xc7e2fc]). */
@@ -86,6 +94,7 @@ void imp_dinput8__DirectInput8Create(CpuState *restrict cpu) {
             (unsigned)isaac_arg(cpu, 4), (unsigned)cpu->ESP,
             (unsigned)isaac_r32(0xc7e2fcu), isaac_g(0xc7e2fcu),
             (unsigned)DI8_OBJECT_VA);
+#endif
     cpu->EAX = 0;      /* DI_OK */
 }
 

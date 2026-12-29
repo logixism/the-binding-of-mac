@@ -45,6 +45,9 @@
 
 #include <string.h>
 #include <stdio.h>
+#ifdef ISAAC_NATIVE
+#include "mac_gl_fakes.h"
+#endif
 
 /* gdi32 PIXELFORMATDESCRIPTOR (40 bytes) */
 #define PFD_DOUBLEBUFFER 0x00000001u
@@ -803,6 +806,9 @@ void imp_opengl32__glReadPixels(CpuState *restrict cpu) {
     uint32_t w = isaac_arg(cpu, 2), h = isaac_arg(cpu, 3),
              fmt = isaac_arg(cpu, 5), ty = isaac_arg(cpu, 6),
              px = isaac_arg(cpu, 7);
+#ifdef ISAAC_NATIVE
+    px = isaac_arg(cpu, 6);     /* the seventh and last argument */
+#endif
     (void)fmt; (void)ty;
     /* Zero the pixel buffer (headless: framebuffer reads are empty). */
     size_t n = (size_t)w * (size_t)h * 4;

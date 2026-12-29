@@ -19,6 +19,7 @@ Run:  python scripts/recomp/host/gen_shims.py
 """
 
 import json
+import os
 import re
 import sys
 from collections import Counter, defaultdict
@@ -30,7 +31,11 @@ from pe import PE, OUT_DIR, CENSUS_DIR, hexva  # noqa: E402
 from capstone import Cs, CS_ARCH_X86, CS_MODE_32
 from capstone.x86 import X86_OP_MEM, X86_OP_IMM, X86_REG_INVALID, X86_REG_ESP
 
-GEN_DIR = Path(__file__).resolve().parent / "generated"
+# The macOS build keeps its table out of the tree and reads the token base from
+# its own layout header (scripts/recomp/macos/build.py sets both).
+GEN_DIR = Path(os.environ.get("ISAAC_SHIM_GEN_DIR") or Path(__file__).resolve().parent / "generated")
+LAYOUT_HEADER = Path(os.environ.get("ISAAC_LAYOUT_HEADER")
+                     or Path(__file__).resolve().parent / "include" / "isaac_host.h")
 
 # ---------------------------------------------------------------------------
 # Verdict rules. DLL-level default, then per-symbol override. Every rule is
@@ -298,6 +303,10 @@ STDCALL_DLLS = {
 # a signal that one of them is wrong rather than something to paper over.
 # Populated for stdcall symbols whose shim RETURNS (a trapping shim never needs
 # a purge). 4 bytes per 32-bit parameter.
+PUBLISHED_PURGE = {
+    "%s@%s" % (sym, dll): int(n)
+    for dll, sym, n in (line.split("\t") for line in (Path(__file__).resolve().parent / "stdcall_bytes.tsv").read_text().splitlines()
+                        if line and not line.startswith("#"))}
 CURATED_PURGE = {
     "CoInitializeEx@ole32.dll": 8,   # HRESULT CoInitializeEx(LPVOID, DWORD) -- reached
                                      # reg-indirect at 0x00a6d160, so the call-site census
@@ -406,8 +415,8 @@ CURATED_PURGE = {
     # dbghelp -- 4 of 5 were under-measured
     "SymInitialize@dbghelp.dll": 12,         # measured 4, wrong
     "SymSetOptions@dbghelp.dll": 4,
-    "SymGetSymFromAddr64@dbghelp.dll": 16,   # measured 4, wrong
-    "SymGetLineFromAddr64@dbghelp.dll": 16,  # measured 4, wrong
+    "SymGetSymFromAddr64@dbghelp.dll": 20,   # the address is 64-bit
+    "SymGetLineFromAddr64@dbghelp.dll": 20,
     "UnDecorateSymbolName@dbghelp.dll": 16,
     # advapi32
     "OpenProcessToken@advapi32.dll": 12,
@@ -669,10 +678,10 @@ def _shim_base() -> int:
     """ISAAC_SHIM_BASE from isaac_host.h: the tokens baked into the generated
     table must be the arena the host layer resolves (round 24f moved it from
     0x0f000000 to 0x33000000 when the guest heap grew to 768 MiB)."""
-    hdr = (Path(__file__).resolve().parent / "include" / "isaac_host.h").read_text(encoding="utf-8")
+    hdr = LAYOUT_HEADER.read_text(encoding="utf-8")
     m = re.search(r"#define ISAAC_SHIM_BASE\s+(0x[0-9a-fA-F]+)u", hdr)
     if not m:
-        raise SystemExit("gen_shims: ISAAC_SHIM_BASE not found in isaac_host.h")
+        raise SystemExit("gen_shims: ISAAC_SHIM_BASE not found in %s" % LAYOUT_HEADER)
     return int(m.group(1), 16)
 
 
@@ -723,6 +732,7 @@ def main():
 
         curated = CURATED_PURGE.get(key)
         measured_purge = pushes * 4 if pushes is not None else None
+        published = PUBLISHED_PURGE.get(key)
         if not callee_pops:
             # cdecl: the CALLER cleans, so the shim must pop nothing. The
             # measured `add esp, N` is recorded as the observed argument size
@@ -732,6 +742,8 @@ def main():
             arg_bytes, src = curated, "curated-signature"
         elif decorated is not None:
             arg_bytes, src = decorated, "name-decoration"
+        elif published is not None:
+            arg_bytes, src = published, "published-signature"
         elif measured_purge is not None:
             arg_bytes, src = measured_purge, "measured-push-count"
         else:
@@ -756,7 +768,7 @@ def main():
             "heuristicAgrees": (heur == conv) if heur else None,
             "purgeClash": purge_clash,
             "purgeConfidence": (
-                "high" if src in ("curated-signature", "name-decoration") else
+                "high" if src in ("curated-signature", "name-decoration", "published-signature") else
                 "none" if src == "UNKNOWN-PURGE" else
                 "low" if (agree and not agree[0]) or (st and st["n"] < 2) else
                 "medium"),

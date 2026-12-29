@@ -172,7 +172,11 @@ static uint32_t vcall(CpuState *cpu, uint32_t self, uint32_t slot,
 }
 static int slot_is_base(uint32_t self, uint32_t slot) {
     uint32_t fn = isaac_r32(isaac_r32(self) + slot);
+#ifdef ISAAC_NATIVE
+    return isaac_in_image(fn) && isaac_r16(fn) == 0x25ffu;      /* jmp dword ptr [slot] */
+#else
     return fn >= IAT_THUNK_LO && fn < IAT_THUNK_HI;
+#endif
 }
 /* Call a __cdecl guest function pointer with one pointer argument. */
 static uint32_t ccall1(CpuState *cpu, uint32_t fn, uint32_t arg) {

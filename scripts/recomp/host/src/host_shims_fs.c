@@ -18,6 +18,9 @@
  *
  * Written files are handed to the optional host store on close. Browser
  * renames replace the destination and remove the source atomically.
+ *
+ * The native build keeps its files on the disk (macos/src/mac_fs.c); of this
+ * file it uses only the two engine hooks that do not touch the RAM FS.
  */
 #include "isaac_host.h"
 #define FS_WIN_SLOTS               32u  /* round 41: max LRU windows per windowed file (desktop) */
@@ -31,6 +34,7 @@
 #include <ctype.h>
 #include <time.h>
 
+#ifndef ISAAC_NATIVE
 #define ERRNO_CELL_VA     (ISAAC_TEB_VA + 0x800u)
 
 /* Capacity. The instance is a ResourceExtractor dump: 10,725 loose files
@@ -169,6 +173,8 @@ static uint32_t g_find_cur[FS_FIND_RG];
 static uint32_t g_find_n[FS_FIND_RG];
 static uint32_t g_find_ids[FS_FIND_RG][FS_FIND_MAX];
 
+#endif /* !ISAAC_NATIVE */
+
 /* ISAAC_FS_TRACE=1 logs every path this layer is asked about and what it
  * answered.  The guest builds an in-memory index of its data directories and
  * then resolves archives against that index, so "Failed to open archive file"
@@ -180,6 +186,7 @@ static int fs_trace(void) {
     return v;
 }
 
+#ifndef ISAAC_NATIVE
 __attribute__((unused))
 static uint32_t fs_err_last(void) { return isaac_r32(ISAAC_TEB_VA + 0x34u); }
 static void fs_err_set(uint32_t e) { isaac_w32(ISAAC_TEB_VA + 0x34u, e); }
@@ -1008,6 +1015,8 @@ static int fs_ranged_copy_in(fs_entry *e) {
     return 1;
 }
 
+#endif /* !ISAAC_NATIVE */
+
 /* Round 26: the engine verifies every archive entry at mount (a checksum
  * over the whole payload, 1.5 GB with the DLC set). The archives are
  * verified offline, so the lifted mount skips that pass (lift_patches.py
@@ -1024,6 +1033,7 @@ int isaac_archive_verify_on(void) {
     return v;
 }
 
+#ifndef ISAAC_NATIVE
 static int fs_materialise(fs_entry *e) {
     if (!e || !e->lazy) return 1;
     unsigned wc = 0;
@@ -1202,6 +1212,8 @@ const uint8_t *isaac_fs_peek(const char *path, uint32_t *len) {
     return e->data ? e->data : (const uint8_t *)"";
 }
 
+#endif /* !ISAAC_NATIVE */
+
 /* Round 103: the game's own directory, as its file layer can find it.
  *
  * The game asks Windows for its current directory and builds its mod paths on
@@ -1276,6 +1288,7 @@ void isaac_fs_plain_path_arg(CpuState *restrict cpu) {
     if (fs_trace()) isaac_log("[isaac][fs] plain path: '%s'", out);
 }
 
+#ifndef ISAAC_NATIVE
 /* Round 14f: _access() and friends ask whether a guest path exists. */
 int isaac_fs_exists_guest_path(uint32_t path_va) {
     char p[512], key[256];
@@ -1943,3 +1956,4 @@ void imp_kernel32__GetFileTime(CpuState *restrict cpu) {
     if (wt) { isaac_w32(wt, (uint32_t)ft); isaac_w32(wt + 4, (uint32_t)(ft >> 32)); }
     cpu->EAX = 1;
 }
+#endif /* !ISAAC_NATIVE */

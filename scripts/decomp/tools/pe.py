@@ -13,13 +13,17 @@ synthesized zeros with an explicit flag instead.
 from __future__ import annotations
 
 import hashlib
+import os
 import struct
 from dataclasses import dataclass
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-PE_PATH = REPO_ROOT / "tools" / "isaac-ng.unpacked.exe"
-EXPECTED_SHA256 = "5129DF723E645DAAEA59514394195F3EA1DCE1671BB0433D724648A845017200"
+# The macOS build targets a newer game version and names its exe here, with the
+# hash it expects (scripts/recomp/macos/build.py).
+PE_PATH = Path(os.environ.get("ISAAC_EXE") or REPO_ROOT / "tools" / "isaac-ng.unpacked.exe")
+EXPECTED_SHA256 = (os.environ.get("ISAAC_EXE_SHA256")
+                   or "5129DF723E645DAAEA59514394195F3EA1DCE1671BB0433D724648A845017200").upper()
 
 
 @dataclass(frozen=True)

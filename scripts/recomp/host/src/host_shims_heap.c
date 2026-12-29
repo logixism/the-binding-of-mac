@@ -199,6 +199,10 @@ static int heap_region(uint32_t b, uint32_t *lo, uint32_t *hi) {
 /* One more segment, big enough for a block of `need` bytes. ISAAC_HEAP_OVERFLOW=0
  * turns this off (the arena alone, as before round 101). */
 static int heap_grow(uint32_t need) {
+#ifdef ISAAC_NATIVE
+    (void)need;                    /* the arena is the whole of a 32-bit process's share */
+    return 0;
+#else
     static int on = -1;
     if (on < 0) { const char *e = getenv("ISAAC_HEAP_OVERFLOW"); on = !(e && *e == '0'); }
     if (!on || g_isaac_ovf_n >= ISAAC_OVF_MAX) return 0;
@@ -223,6 +227,7 @@ static int heap_grow(uint32_t need) {
               ISAAC_HEAP_SIZE >> 20, (unsigned long long)g_stat.live, g_isaac_ovf_n,
               size >> 20, lo, (unsigned long long)(g_ovf_bytes >> 20));
     return 1;
+#endif
 }
 
 static void tcache_flush(void) {
@@ -597,6 +602,7 @@ uint32_t isaac_heap_largest_free(void) {
 uint32_t isaac_guest_alloc(uint32_t n) { return guest_malloc(n); }
 void     isaac_guest_free(uint32_t p)  { guest_free(p); }
 
+#ifndef ISAAC_NATIVE   /* a web fast path bound to its version's addresses */
 /* KAGE allocator helper 0x00a648b0: CL=0 alloc(u64), CL=1 free(EDX), CL=2 transfer.
  * Lives here so guest_malloc/guest_free tcache fastpaths inline directly. */
 int isaac_fast_kage_alloc(CpuState *s) {
@@ -684,6 +690,7 @@ int isaac_fast_kage_alloc(CpuState *s) {
     s->ESP += 4u;
     return 1;
 }
+#endif
 uint32_t isaac_guest_realloc(uint32_t p, uint32_t n) {
     if (!p) return guest_malloc(n);
     if (!n) { guest_free(p); return 0; }

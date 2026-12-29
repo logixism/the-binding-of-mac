@@ -227,6 +227,8 @@ FWD_I_I(imp_api_ms_win_crt_string__iswspace, iswspace)
 
 /* ---- conversion -------------------------------------------------------- */
 
+#ifndef ISAAC_NATIVE   /* macos/src/mac_math.c: bit-exact there, and `long` is 64-bit here */
+
 void imp_api_ms_win_crt_convert__atoi(CpuState *restrict cpu) {
     cpu->EAX = (uint32_t)atoi(gstr(isaac_arg(cpu, 0)));
 }
@@ -328,6 +330,7 @@ void imp_api_ms_win_crt_math___fdclass(CpuState *restrict cpu) {
     cpu->EAX = (c == FP_NAN) ? 2u : (c == FP_INFINITE) ? 1u :
                (c == FP_ZERO) ? 8u : (c == FP_SUBNORMAL) ? 4u : 0u;
 }
+#endif /* !ISAAC_NATIVE */
 
 /* ---- utility ----------------------------------------------------------- */
 

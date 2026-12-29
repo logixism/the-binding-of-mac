@@ -18,6 +18,9 @@
 #include <string.h>
 #include <stdlib.h>
 #include <emscripten.h>
+#ifdef ISAAC_NATIVE
+#include "mac_display.h"
+#endif
 
 #define WIN_CLASS_MAX 32
 #define WIN_HWND_MAX  32
@@ -38,6 +41,9 @@ static struct {
     uint32_t style, ex_style;
     uint32_t x, y, w, h;
     int      cls;                 /* index into g_wc, -1 if unknown */
+#ifdef ISAAC_NATIVE
+    int      game;                /* the Cocoa window; the others are records */
+#endif
 } g_win[WIN_HWND_MAX];
 static int g_win_n;
 
@@ -93,6 +99,7 @@ static uint32_t win_register_class(uint32_t pwcx, int wide, CpuState *cpu) {
     return WIN_ATOM_BASE + (uint32_t)(g_wc_n - 1);
 }
 
+#ifndef ISAAC_NATIVE
 static uint32_t win_create(uint32_t ex_style, uint32_t cls_va, int wide,
                            uint32_t name_va, uint32_t style,
                            uint32_t x, uint32_t y, uint32_t w, uint32_t h,
@@ -123,6 +130,7 @@ static uint32_t win_create(uint32_t ex_style, uint32_t cls_va, int wide,
               g_win[g_win_n - 1].w, g_win[g_win_n - 1].h, hwnd);
     return hwnd;
 }
+#endif
 
 /* ------------------------------------------------------- icons --------- */
 
@@ -144,6 +152,7 @@ void imp_user32__LoadImageA(CpuState *restrict cpu) {
     cpu->EAX = 0;
 }
 
+#ifndef ISAAC_NATIVE
 /* int GetDeviceCaps(HDC, int index) -- gdi32, 8 bytes. Reached register-held
  * from GLFW's monitor/DPI code (0x00a5cd20, 0x00a5dc90, 0x00a816f0); an
  * inert 0 would put 0 dpi / 0 Hz into ratios. Answer a 96-dpi 60 Hz 32-bpp
@@ -164,6 +173,7 @@ void imp_gdi32__GetDeviceCaps(CpuState *restrict cpu) {
         default:  cpu->EAX = 0; break;
     }
 }
+#endif
 
 /* UINT GetRawInputDeviceList(PRAWINPUTDEVICELIST list, PUINT count, UINT size)
  * -- user32, 12 bytes. Reached register-held (0x00a6d5ea, 0x00aa80ac: raw
@@ -191,6 +201,7 @@ void imp_user32__RegisterClassExW(CpuState *restrict cpu) {
 void imp_user32__RegisterClassExA(CpuState *restrict cpu) {
     cpu->EAX = win_register_class(isaac_arg(cpu, 0), 0, cpu);
 }
+#ifndef ISAAC_NATIVE
 void imp_user32__UnregisterClassA(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0); (void)isaac_arg(cpu, 1);
     cpu->EAX = 1;
@@ -236,6 +247,7 @@ void imp_user32__IsZoomed(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0);
     cpu->EAX = 0;
 }
+#endif
 void imp_user32__GetAncestor(CpuState *restrict cpu) {
     cpu->EAX = isaac_arg(cpu, 0);
 }
@@ -246,6 +258,7 @@ void imp_user32__GetWindowThreadProcessId(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0);
     cpu->EAX = 1;                       /* our single fake thread id */
 }
+#ifndef ISAAC_NATIVE
 void imp_user32__BringWindowToTop(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0);
     cpu->EAX = 1;
@@ -258,6 +271,7 @@ void imp_user32__SetFocus(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0);
     cpu->EAX = 0;                       /* previous focus: none */
 }
+#endif
 void imp_user32__SetCapture(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0);
     cpu->EAX = 0;
@@ -265,6 +279,7 @@ void imp_user32__SetCapture(CpuState *restrict cpu) {
 void imp_user32__ReleaseCapture(CpuState *restrict cpu) {
     cpu->EAX = 1;
 }
+#ifndef ISAAC_NATIVE
 void imp_user32__WindowFromPoint(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0); (void)isaac_arg(cpu, 1);
     cpu->EAX = 0;
@@ -345,10 +360,12 @@ void imp_user32__FlashWindow(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0); (void)isaac_arg(cpu, 1);
     cpu->EAX = 1;
 }
+#endif
 void imp_user32__GetTitleBarInfo(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0); (void)isaac_arg(cpu, 1);
     cpu->EAX = 1;
 }
+#ifndef ISAAC_NATIVE
 void imp_user32__SetWindowPos(CpuState *restrict cpu) {
     (void)cpu;
     cpu->EAX = 1;
@@ -437,6 +454,7 @@ void imp_user32__EnumDisplayMonitors(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 2); (void)isaac_arg(cpu, 3);
     cpu->EAX = 1;                       /* nothing enumerated */
 }
+#endif
 /* Round 31: one display adapter with one monitor and one mode. GLFW's
  * _glfwPollMonitorsWin32 builds its monitor list from EnumDisplayDevicesW
  * (adapters, then the monitors of each) and reads the current mode with
@@ -461,6 +479,7 @@ static int wstr_is(uint32_t va, const char *s) {
         if (!s[i]) return 1;
     }
 }
+#ifndef ISAAC_NATIVE
 #define ISAAC_ADAPTER_NAME "\\\\.\\DISPLAY1"
 #define ISAAC_MONITOR_NAME "\\\\.\\DISPLAY1\\Monitor0"
 void imp_user32__EnumDisplayDevicesW(CpuState *restrict cpu) {
@@ -512,6 +531,7 @@ void imp_user32__ChangeDisplaySettingsExW(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 2); (void)isaac_arg(cpu, 3); (void)isaac_arg(cpu, 4);
     cpu->EAX = 0;                       /* DISP_CHANGE_SUCCESSFUL */
 }
+#endif
 void imp_user32__SetLayeredWindowAttributes(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0); (void)isaac_arg(cpu, 1);
     (void)isaac_arg(cpu, 2); (void)isaac_arg(cpu, 3);
@@ -522,10 +542,12 @@ void imp_user32__GetLayeredWindowAttributes(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 2); (void)isaac_arg(cpu, 3);
     cpu->EAX = 0;
 }
+#ifndef ISAAC_NATIVE
 void imp_user32__SetCursorPos(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0); (void)isaac_arg(cpu, 1);
     cpu->EAX = 1;
 }
+#endif
 /* ---- input state (round 14a) -------------------------------------------- */
 /* Screen coordinates == client coordinates here: ScreenToClient and
  * ClientToScreen are identity shims and the window sits at the origin. */
@@ -544,6 +566,7 @@ static uint8_t g_keydown[256];          /* physical: set as the events are queue
  * lock key's non-repeat key-down is removed. */
 static uint8_t g_keysync[256], g_keytoggle[256];
 static uint32_t g_mouse_mk;             /* MK_LBUTTON 1 | MK_RBUTTON 2 */
+#ifndef ISAAC_NATIVE
 void imp_user32__GetCursorPos(CpuState *restrict cpu) {
     uint32_t p = isaac_arg(cpu, 0);
     if (isaac_is_guest_va(p)) { isaac_w32(p, (uint32_t)g_cur_x); isaac_w32(p + 4, (uint32_t)g_cur_y); }
@@ -557,6 +580,7 @@ void imp_user32__SetCursor(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0);
     cpu->EAX = 0;                       /* previous cursor: none */
 }
+#endif
 void imp_user32__GetKeyState(CpuState *restrict cpu) {
     uint32_t vk = isaac_arg(cpu, 0) & 0xFFu;
     /* SHORT: bit 15 = down (sign-extended as the real API does), bit 0 =
@@ -567,6 +591,7 @@ void imp_user32__GetKeyState(CpuState *restrict cpu) {
         (vk == 0x12u && (g_keysync[0xA4] || g_keysync[0xA5]));     /* VK_MENU    */
     cpu->EAX = (down ? 0xFFFF8000u : 0u) | (g_keytoggle[vk] & 1u);
 }
+#ifndef ISAAC_NATIVE
 void imp_user32__SendInput(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0); (void)isaac_arg(cpu, 1); (void)isaac_arg(cpu, 2);
     cpu->EAX = 0;                       /* nothing injected */
@@ -581,6 +606,7 @@ void imp_user32__ToUnicode(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 4); (void)isaac_arg(cpu, 5);
     cpu->EAX = 0;
 }
+#endif
 
 /* ------------------------------------------------------- input --------- */
 
@@ -1266,6 +1292,8 @@ void imp_gdi32__SwapBuffers(CpuState *restrict cpu) {
 #ifdef ISAAC_WEB
     extern double isaac_web_present(void);
     double now = isaac_web_present();
+#elif defined(ISAAC_NATIVE)
+    double now = isaac_mac_present(g_frames_presented + 1u);
 #else
     double now = emscripten_get_now();
 #endif
@@ -1283,6 +1311,7 @@ void imp_gdi32__SwapBuffers(CpuState *restrict cpu) {
 #else
     { extern void isaac_threads_slice(CpuState *restrict cpu); isaac_threads_slice(cpu); }
 #endif
+#ifndef ISAAC_NATIVE   /* both poke at v1.9.7.17 addresses */
     /* Release 37 (#28): drain any queued online co-op real-EntityPlayer spawns (1-branch no-op in solo) */
     { extern void isaac_coop_drain_spawns(CpuState *restrict cpu); isaac_coop_drain_spawns(cpu); }
     /* ISAAC_CUTSCENE=<frame>:<id> (round 26): at that presented frame, call
@@ -1311,6 +1340,7 @@ void imp_gdi32__SwapBuffers(CpuState *restrict cpu) {
             isaac_guest_call(0x00958e60u, &sub);
         }
     }
+#endif
     /* every frame for the first 10 (with the frame's wall time), then every
      * 60th: the per-frame cost of the lifted code is a number the log must
      * carry (boot round 12: the loop ran at well under 0.1 fps, invisible
@@ -1363,7 +1393,15 @@ void imp_gdi32__SwapBuffers(CpuState *restrict cpu) {
  * WM_QUIT (below) goes out only once the queue is empty, so scripted input
  * before the cap is always delivered. */
 #define MSGQ_MAX 256u
+#ifdef ISAAC_NATIVE
+/* text: what the keyboard layout made of a key-down, for TranslateMessage;
+ * ntext -1 when the key did not come from a keyboard (the US table then) */
+typedef struct { uint32_t hwnd, message, wParam, lParam, time, x, y; int ntext; uint16_t text[4]; } win_msg;
+static win_msg g_last_msg;              /* the last one a pump removed */
+static int win_post_text(uint32_t msg);
+#else
 typedef struct { uint32_t hwnd, message, wParam, lParam, time, x, y; } win_msg;
+#endif
 static win_msg g_msgq[MSGQ_MAX];
 static unsigned g_msgq_head, g_msgq_count;
 static uint32_t g_input_events, g_input_dropped, g_input_dispatched, g_chars_posted;
@@ -1389,6 +1427,9 @@ static void msgq_push(uint32_t message, uint32_t wParam, uint32_t lParam) {
     m->hwnd = main_hwnd(); m->message = message; m->wParam = wParam; m->lParam = lParam;
     m->time = (uint32_t)emscripten_get_now();
     m->x = (uint32_t)g_cur_x; m->y = (uint32_t)g_cur_y;
+#ifdef ISAAC_NATIVE
+    m->ntext = -1;
+#endif
     ++g_msgq_count;
 }
 /* A message that must be retrieved next (the WM_CHAR TranslateMessage
@@ -1435,6 +1476,7 @@ void isaac_input_key(uint32_t vk, uint32_t scancode, int extended, int down) {
     msgq_push(down ? 0x100u : 0x101u, vk, lp);
     ++g_input_events;
 }
+#ifndef ISAAC_NATIVE
 void isaac_input_mouse_move(int32_t x, int32_t y) {
     g_cur_x = x; g_cur_y = y;
     msgq_push(0x200u, g_mouse_mk, ((uint32_t)y << 16) | ((uint32_t)x & 0xFFFFu));
@@ -1447,8 +1489,12 @@ void isaac_input_mouse_button(int button, int down) {
     msgq_push(message, g_mouse_mk, ((uint32_t)g_cur_y << 16) | ((uint32_t)g_cur_x & 0xFFFFu));
     ++g_input_events;
 }
+#endif
 uint32_t isaac_input_queued(void) { return g_msgq_count; }
 uint32_t isaac_input_dropped(void) { return g_input_dropped; }
+#ifdef ISAAC_NATIVE
+static void input_poll_page(void) { if (!g_msgq_count) isaac_mac_pump_events(); }
+#else
 EM_JS(int, isaac_input_poll_js, (int frame, int32_t *out), {
     if (typeof Module.isaacInputPoll !== "function") return 0;
     return Module.isaacInputPoll(frame, out) ? 1 : 0;
@@ -1468,6 +1514,7 @@ static void input_poll_page(void) {
         }
     }
 }
+#endif
 /* GLFW's LCtrl AltGr lookahead at 0x00a5c101 uses PM_NOREMOVE.
  * A peek must neither consume the next key nor advance GetKeyState.
  * https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-peekmessagew */
@@ -1490,6 +1537,12 @@ static int msgq_read_into(uint32_t msg, uint32_t hwnd, uint32_t min,
         isaac_w32(msg + 24u, m->y);
         if (flags & 1u) {              /* PM_REMOVE, independent of PM_NOYIELD */
             keysync_apply(m->message, m->wParam, m->lParam);
+#ifdef ISAAC_NATIVE
+            g_last_msg = *m;
+            if (m->message == 0x08u) {          /* WM_KILLFOCUS: no key is down now */
+                memset(g_keysync, 0, sizeof g_keysync);
+            }
+#endif
             if (!offset) {
                 g_msgq_head = (g_msgq_head + 1u) % MSGQ_MAX;
             } else {
@@ -1503,6 +1556,10 @@ static int msgq_read_into(uint32_t msg, uint32_t hwnd, uint32_t min,
     }
     return 0;
 }
+#ifdef ISAAC_NATIVE
+static void focus_main_window(void) {}          /* Cocoa says when: isaac_win_focus */
+uint32_t isaac_input_focused_hwnd(void) { return isaac_mac_window_focused() ? main_hwnd() : 0u; }
+#else
 /* Focus. A real window receives WM_ACTIVATEAPP, WM_ACTIVATE and WM_SETFOCUS
  * before any key; GLFW turns them into its focused state and games gate
  * input on it. Sent once, at the first pump after the window exists. */
@@ -1515,6 +1572,7 @@ static void focus_main_window(void) {
     msgq_push(0x07u, 0u, 0u);                     /* WM_SETFOCUS                */
 }
 uint32_t isaac_input_focused_hwnd(void) { return g_win_n ? main_hwnd() : 0u; }
+#endif
 void imp_user32__PeekMessageW(CpuState *restrict cpu) {
     uint32_t msg = isaac_arg(cpu, 0);
     uint32_t hwnd = isaac_arg(cpu, 1), min = isaac_arg(cpu, 2);
@@ -1544,6 +1602,7 @@ void imp_user32__PeekMessageW(CpuState *restrict cpu) {
     }
     cpu->EAX = 0;                       /* no messages */
 }
+#ifndef ISAAC_NATIVE
 void imp_user32__GetMessageA(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0); (void)isaac_arg(cpu, 1);
     (void)isaac_arg(cpu, 2); (void)isaac_arg(cpu, 3);
@@ -1558,6 +1617,7 @@ void imp_user32__DispatchMessageA(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0);
     cpu->EAX = 0;
 }
+#endif
 /* LRESULT DispatchMessageW(const MSG*): call the window class's WndProc as a
  * guest sub-call (stdcall: lParam, wParam, message, hwnd pushed right to
  * left, then a 0 return address; the callee's `ret 0x10` pops its arguments
@@ -1684,6 +1744,9 @@ void imp_user32__TranslateMessage(CpuState *restrict cpu) {
     if (message != 0x100u && message != 0x101u && message != 0x104u && message != 0x105u) return;
     cpu->EAX = 1;
     if (message == 0x101u || message == 0x105u) return;
+#ifdef ISAAC_NATIVE
+    if (win_post_text(msg)) return;
+#endif
     uint32_t vk = isaac_r32(msg + 8u) & 0xFFu, lParam = isaac_r32(msg + 12u);
     uint32_t ch = vk_to_char(vk);
     if (ch == NOCH) return;
@@ -1700,6 +1763,7 @@ void imp_user32__TranslateMessage(CpuState *restrict cpu) {
                   (ch >= 0x20u && ch < 0x7Fu) ? "" : " (control)");
 }
 uint32_t isaac_input_chars_posted(void) { return g_chars_posted; }
+#ifndef ISAAC_NATIVE
 void imp_user32__WaitMessage(CpuState *restrict cpu) {
     cpu->EAX = 0;
 }
@@ -1711,17 +1775,20 @@ void imp_user32__PostMessageW(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 2); (void)isaac_arg(cpu, 3);
     cpu->EAX = 1;
 }
+#endif
 void imp_user32__SendMessageTimeoutA(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0); (void)isaac_arg(cpu, 1);
     (void)isaac_arg(cpu, 2); (void)isaac_arg(cpu, 3);
     (void)isaac_arg(cpu, 4); (void)isaac_arg(cpu, 5); (void)isaac_arg(cpu, 6);
     cpu->EAX = 0;
 }
+#ifndef ISAAC_NATIVE
 void imp_user32__MsgWaitForMultipleObjects(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0); (void)isaac_arg(cpu, 1);
     (void)isaac_arg(cpu, 2); (void)isaac_arg(cpu, 3);
     cpu->EAX = 0x102u;                  /* WAIT_TIMEOUT */
 }
+#endif
 void imp_user32__ChangeWindowMessageFilterEx(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0); (void)isaac_arg(cpu, 1);
     (void)isaac_arg(cpu, 2); (void)isaac_arg(cpu, 3);
@@ -1734,6 +1801,7 @@ void imp_user32__EnumWindows(CpuState *restrict cpu) {
 
 /* ------------------------------------------------------- misc ---------- */
 
+#ifndef ISAAC_NATIVE
 void imp_user32__OpenClipboard(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0);
     cpu->EAX = 1;
@@ -1752,6 +1820,7 @@ void imp_user32__SetClipboardData(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0); (void)isaac_arg(cpu, 1);
     cpu->EAX = 0;
 }
+#endif
 /* Window properties: GLFW stores its window object with SetPropW(hWnd,
  * L"GLFW", window) and its WndProc reads it back with GetPropW; a 0 answer
  * makes every message fall through to DefWindowProc. Keyed by hwnd and the
@@ -1815,6 +1884,7 @@ void imp_user32__UnregisterDeviceNotification(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0);
     cpu->EAX = 1;
 }
+#ifndef ISAAC_NATIVE
 void imp_user32__LoadImageW(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0); (void)isaac_arg(cpu, 1);
     (void)isaac_arg(cpu, 2); (void)isaac_arg(cpu, 3);
@@ -1833,6 +1903,7 @@ void imp_user32__LoadCursorW(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0); (void)isaac_arg(cpu, 1);
     cpu->EAX = 0x10001u;                /* cursor token */
 }
+#endif
 void imp_user32__SetRect(CpuState *restrict cpu) {
     uint32_t r = isaac_arg(cpu, 0);
     if (isaac_is_guest_va(r)) {
@@ -1854,8 +1925,870 @@ void imp_user32__OffsetRect(CpuState *restrict cpu) {
     }
     cpu->EAX = 1;
 }
+#ifndef ISAAC_NATIVE
 void imp_user32__PtInRect(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0); (void)isaac_arg(cpu, 1);
     (void)isaac_arg(cpu, 2);
     cpu->EAX = 0;
 }
+#endif
+
+#ifdef ISAAC_NATIVE
+/* ==== the native window ====================================================
+ * Win32 semantics over mac_window.m. The game window (GLFW's class "GLFW30")
+ * is a Cocoa window; GLFW's helper and the joystick code's "Message" window
+ * are only records. Screen coordinates are the display's pixels (see
+ * mac_display.h), so unlike the web build they differ from client ones.
+ *
+ * As on Windows, a change the guest asks for is SENT to its WndProc before the
+ * call returns, and one the user makes is QUEUED for the next pump. */
+#define WS_POPUP      0x80000000u
+#define WS_MINIMIZE   0x20000000u
+#define WS_VISIBLE    0x10000000u
+#define WS_MAXIMIZE   0x01000000u
+#define WS_CAPTION    0x00C00000u
+#define WM_MOVE       0x0003u
+#define WM_SIZE       0x0005u
+#define CW_DEFAULT    0x80000000u
+#define DC_WINDOW     0x00030000u       /* | low half of the HWND */
+#define DC_SCREEN     0x00038000u       /* + display index        */
+#define HMON_BASE     0x00040001u       /* + display index        */
+#define ICON_TOKEN    0x00010001u
+#define CURSOR_TOKEN  0x00010000u       /* | IDC_* / OCR_* number */
+
+/* ---- strings ---- */
+static size_t utf16_to_utf8(uint32_t va, char *out, size_t cap) {
+    size_t n = 0;
+    for (; isaac_is_guest_range(va, 2u); va += 2u) {
+        uint32_t c = isaac_r16(va);
+        if (!c) break;
+        if (c >= 0xD800u && c < 0xDC00u && isaac_is_guest_range(va + 2u, 2u) && (isaac_r16(va + 2u) & 0xFC00u) == 0xDC00u) {
+            va += 2u;
+            c = 0x10000u + ((c - 0xD800u) << 10) + (isaac_r16(va) - 0xDC00u);
+        } else if (c >= 0xD800u && c < 0xE000u) c = 0xFFFDu;
+        const size_t need = c < 0x80u ? 1u : c < 0x800u ? 2u : c < 0x10000u ? 3u : 4u;
+        if (n + need >= cap) break;
+        if (need == 1) out[n++] = (char)c;
+        else {
+            static const uint8_t lead[5] = { 0, 0, 0xC0, 0xE0, 0xF0 };
+            out[n++] = (char)(lead[need] | (c >> (6u * (need - 1u))));
+            for (size_t k = need - 1u; k-- > 0; ) out[n++] = (char)(0x80u | ((c >> (6u * k)) & 0x3Fu));
+        }
+    }
+    out[n] = 0;
+    return n;
+}
+/* the next code point of valid UTF-8 (all of it comes from Foundation) */
+static uint32_t utf8_next(const char **p) {
+    const uint8_t *s = (const uint8_t *)*p;
+    const unsigned len = s[0] < 0x80u ? 1u : s[0] < 0xE0u ? 2u : s[0] < 0xF0u ? 3u : 4u;
+    uint32_t c = len == 1u ? s[0] : s[0] & (0x7Fu >> len);
+    for (unsigned i = 1; i < len; ++i) c = (c << 6) | (s[i] & 0x3Fu);
+    *p += len;
+    return c;
+}
+
+/* ---- displays ---- */
+#define SCREENS_MAX 8u
+#define MODES_MAX   256u
+static mac_screen g_scr[SCREENS_MAX];
+static mac_mode   g_modes[MODES_MAX];
+static unsigned   g_scr_n, g_modes_n, g_modes_of;
+static unsigned screens(void) {
+    if (!g_scr_n) g_scr_n = isaac_mac_screens(g_scr, SCREENS_MAX);
+    return g_scr_n;
+}
+static unsigned modes(unsigned screen) {
+    if (!g_modes_n || g_modes_of != screen) {
+        g_modes_n = isaac_mac_modes(screen, g_modes, MODES_MAX);
+        g_modes_of = screen;
+    }
+    return g_modes_n;
+}
+static unsigned screen_of(mac_rect r) {
+    const int32_t x = r.x + r.w / 2, y = r.y + r.h / 2;
+    for (unsigned i = 0; i < screens(); ++i) {
+        const mac_rect b = g_scr[i].bounds;
+        if (x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) return i;
+    }
+    return 0;
+}
+/* the display a "\\.\DISPLAYn" names (NULL is the main one), or -1 */
+static int screen_named(uint32_t name_va) {
+    if (!name_va) return 0;
+    char want[32];
+    for (unsigned i = 0; i < screens(); ++i) {
+        snprintf(want, sizeof want, "\\\\.\\DISPLAY%u", i + 1u);
+        if (wstr_is(name_va, want)) return (int)i;
+    }
+    return -1;
+}
+static void put_rect(uint32_t va, mac_rect r) {
+    isaac_w32(va + 0u, (uint32_t)r.x);
+    isaac_w32(va + 4u, (uint32_t)r.y);
+    isaac_w32(va + 8u, (uint32_t)(r.x + r.w));
+    isaac_w32(va + 12u, (uint32_t)(r.y + r.h));
+}
+static mac_rect get_rect(uint32_t va) {
+    const int32_t l = (int32_t)isaac_r32(va), t = (int32_t)isaac_r32(va + 4u);
+    return (mac_rect){ l, t, (int32_t)isaac_r32(va + 8u) - l, (int32_t)isaac_r32(va + 12u) - t };
+}
+
+/* ---- geometry ---- */
+/* A Mac window has a title bar and no other border. One without a caption is
+ * how GLFW and the game ask for full screen; its client is all of it. */
+static int32_t caption_of(uint32_t style) {
+    return (style & WS_CAPTION) == WS_CAPTION ? isaac_mac_titlebar() : 0;
+}
+static mac_rect win_client(int i) {
+    mac_rect r = { (int32_t)g_win[i].x, (int32_t)g_win[i].y, (int32_t)g_win[i].w, (int32_t)g_win[i].h };
+    if (g_win[i].game) isaac_mac_window_client(&r);
+    return r;
+}
+static mac_rect win_outer(int i) {
+    mac_rect r = win_client(i);
+    if (g_win[i].game) {
+        const int32_t t = caption_of(g_win[i].style);
+        r.y -= t;
+        r.h += t;
+    }
+    return r;
+}
+
+/* ---- messages out of the window ---- */
+static uint32_t win_send(const CpuState *cpu, int i, uint32_t message, uint32_t wParam, uint32_t lParam) {
+    if (g_win[i].cls < 0 || !g_wc[g_win[i].cls].wndproc) return 0;
+    const uint32_t args[4] = { g_win[i].hwnd, message, wParam, lParam };
+    return isaac_guest_callv(cpu, g_wc[g_win[i].cls].wndproc, 0, 4, args);
+}
+static void msgq_push_to(uint32_t hwnd, uint32_t message, uint32_t wParam, uint32_t lParam) {
+    const unsigned n = g_msgq_count;
+    msgq_push(message, wParam, lParam);
+    if (g_msgq_count != n) g_msgq[(g_msgq_head + n) % MSGQ_MAX].hwnd = hwnd;
+}
+static win_msg *msgq_find(uint32_t message) {
+    for (unsigned i = 0; i < g_msgq_count; ++i) {
+        win_msg *m = &g_msgq[(g_msgq_head + i) % MSGQ_MAX];
+        if (m->message == message && m->hwnd == main_hwnd()) return m;
+    }
+    return NULL;
+}
+static void msgq_forget(uint32_t hwnd, uint32_t message) {      /* message 0: all */
+    unsigned kept = 0;
+    for (unsigned i = 0; i < g_msgq_count; ++i) {
+        const win_msg m = g_msgq[(g_msgq_head + i) % MSGQ_MAX];
+        if (m.hwnd == hwnd && (!message || m.message == message)) continue;
+        g_msgq[(g_msgq_head + kept++) % MSGQ_MAX] = m;
+    }
+    g_msgq_count = kept;
+}
+static int game_window(void) {
+    for (int i = 0; i < g_win_n; ++i) if (g_win[i].game) return i;
+    return -1;
+}
+/* WM_MOVE / WM_SIZE for what changed since the guest was last told: sent when
+ * there is a guest frame to send from, queued (latest only) when not. */
+static mac_rect g_told;
+static uint32_t g_told_state;
+static void tell_frame(const CpuState *cpu) {
+    const int i = game_window();
+    if (i < 0) return;
+    const mac_rect c = win_client(i);
+    const uint32_t state = isaac_mac_window_iconic() ? 1u : isaac_mac_window_zoomed() ? 2u : 0u;
+    const int moved = state != 1u && (c.x != g_told.x || c.y != g_told.y);
+    const int sized = state != g_told_state || (state != 1u && (c.w != g_told.w || c.h != g_told.h));
+    if (state != 1u) g_told = c;
+    g_told_state = state;
+    const struct { int due; uint32_t message, wParam, lParam; } out[2] = {
+        { moved, WM_MOVE, 0, ((uint32_t)c.y << 16) | ((uint32_t)c.x & 0xFFFFu) },
+        { sized, WM_SIZE, state, state == 1u ? 0u : ((uint32_t)c.h << 16) | ((uint32_t)c.w & 0xFFFFu) },
+    };
+    for (int k = 0; k < 2; ++k) {
+        if (cpu) msgq_forget(g_win[i].hwnd, out[k].message);
+        if (!out[k].due) continue;
+        win_msg *m;
+        if (cpu) win_send(cpu, i, out[k].message, out[k].wParam, out[k].lParam);
+        else if ((m = msgq_find(out[k].message))) { m->wParam = out[k].wParam; m->lParam = out[k].lParam; }
+        else msgq_push(out[k].message, out[k].wParam, out[k].lParam);
+    }
+}
+void isaac_win_frame_changed(void) { tell_frame(NULL); }
+void isaac_win_close_requested(void) { msgq_push(0x10u, 0u, 0u); }          /* WM_CLOSE */
+void isaac_win_displays_changed(void) {
+    g_scr_n = g_modes_n = 0;
+    for (int i = 0; i < g_win_n; ++i)
+        if (g_win[i].cls >= 0 && strstr(g_wc[g_win[i].cls].name, "Helper"))
+            msgq_push_to(g_win[i].hwnd, 0x7Eu, 32u, 0u);                    /* WM_DISPLAYCHANGE */
+}
+void isaac_win_focus(int on) {
+    if (on) {
+        msgq_push(0x1Cu, 1u, 0u);                 /* WM_ACTIVATEAPP */
+        msgq_push(0x06u, 1u, 0u);                 /* WM_ACTIVATE    */
+        msgq_push(0x07u, 0u, 0u);                 /* WM_SETFOCUS    */
+        return;
+    }
+    memset(g_keydown, 0, sizeof g_keydown);
+    g_mouse_mk = 0;
+    msgq_push(0x06u, 0u, 0u);
+    msgq_push(0x08u, 0u, 0u);                     /* WM_KILLFOCUS   */
+    msgq_push(0x1Cu, 0u, 0u);
+}
+
+/* ---- keyboard and mouse input ---- */
+void isaac_win_capslock(int on) { g_keytoggle[0x14] = on ? 1u : 0u; }
+void isaac_win_key_text(const uint16_t *text, int n) {
+    if (!g_msgq_count) return;
+    win_msg *m = &g_msgq[(g_msgq_head + g_msgq_count - 1u) % MSGQ_MAX];
+    if (m->message != 0x100u) return;             /* the queue was full */
+    m->ntext = n;
+    for (int i = 0; i < n; ++i) m->text[i] = text[i];
+}
+/* The characters the layout made of the key-down in the guest's MSG. 0 when it
+ * is not the message last removed, or came without any (isaac_input_key). */
+static int win_post_text(uint32_t msg) {
+    const win_msg k = g_last_msg;
+    if (k.ntext < 0 || isaac_r32(msg + 4u) != k.message || isaac_r32(msg + 8u) != k.wParam
+        || isaac_r32(msg + 12u) != k.lParam) return 0;
+    for (int i = k.ntext; i-- > 0; ) {
+        win_msg m = k;
+        m.message = 0x102u;                       /* WM_CHAR */
+        m.wParam = k.text[i];
+        m.ntext = -1;
+        msgq_push_front(&m);
+        ++g_chars_posted;
+    }
+    return 1;
+}
+static uint32_t client_lparam(void) { return ((uint32_t)g_cur_y << 16) | ((uint32_t)g_cur_x & 0xFFFFu); }
+static uint32_t screen_lparam(void) {
+    mac_rect c;
+    isaac_mac_window_client(&c);
+    return ((uint32_t)(c.y + g_cur_y) << 16) | ((uint32_t)(c.x + g_cur_x) & 0xFFFFu);
+}
+static int g_mouse_in;
+void isaac_input_mouse_move(int32_t x, int32_t y) {
+    g_cur_x = x; g_cur_y = y;
+    ++g_input_events;
+    if (!g_mouse_in) {                            /* GLFW picks its cursor on WM_SETCURSOR */
+        g_mouse_in = 1;
+        msgq_push(0x20u, main_hwnd(), 1u | (0x200u << 16));
+    }
+    if (g_msgq_count) {                           /* Windows keeps one WM_MOUSEMOVE, too */
+        win_msg *m = &g_msgq[(g_msgq_head + g_msgq_count - 1u) % MSGQ_MAX];
+        if (m->message == 0x200u) { m->wParam = g_mouse_mk; m->lParam = client_lparam(); return; }
+    }
+    msgq_push(0x200u, g_mouse_mk, client_lparam());
+}
+void isaac_win_mouse_leave(void) { g_mouse_in = 0; msgq_push(0x2A3u, 0u, 0u); }
+void isaac_input_mouse_button(int button, int down) {
+    static const struct { uint32_t mk, message, x; } b[5] = {
+        { 0x01, 0x201, 0 }, { 0x02, 0x204, 0 }, { 0x10, 0x207, 0 }, { 0x20, 0x20B, 1u << 16 }, { 0x40, 0x20B, 2u << 16 } };
+    if (button < 0 || button > 4) return;
+    if (down) g_mouse_mk |= b[button].mk; else g_mouse_mk &= ~b[button].mk;
+    msgq_push(b[button].message + (down ? 0u : 1u), g_mouse_mk | b[button].x, client_lparam());
+    ++g_input_events;
+}
+void isaac_win_wheel(int32_t dx, int32_t dy) {
+    if (dy) msgq_push(0x20Au, ((uint32_t)dy << 16) | g_mouse_mk, screen_lparam());
+    if (dx) msgq_push(0x20Eu, ((uint32_t)dx << 16) | g_mouse_mk, screen_lparam());
+}
+/* UINT SendInput(UINT n, INPUT *in, int size): the game lifts a Ctrl it thinks
+ * is stuck (0x00696a6e). INPUT is 28 bytes: type, then wVk, wScan, dwFlags. */
+void imp_user32__SendInput(CpuState *restrict cpu) {
+    const uint32_t n = isaac_arg(cpu, 0), in = isaac_arg(cpu, 1), size = isaac_arg(cpu, 2);
+    cpu->EAX = 0;
+    if (size != 28u || n > 64u || !isaac_is_guest_range(in, n * size)) return;
+    for (uint32_t i = 0; i < n; ++i) {
+        const uint32_t p = in + i * size, vk = isaac_r16(p + 4u), flags = isaac_r32(p + 8u);
+        if (isaac_r32(p) != 1u) {                 /* INPUT_KEYBOARD */
+            isaac_log("[isaac][input] SendInput: type %u is not implemented", isaac_r32(p));
+            return;
+        }
+        const uint32_t sc = isaac_r16(p + 6u) ? isaac_r16(p + 6u) | ((flags & 1u) << 8) : isaac_mac_vk_scancode(vk);
+        isaac_input_key(vk, sc & 0xFFu, (int)(sc >> 8), !(flags & 2u));
+        ++cpu->EAX;
+    }
+}
+void imp_user32__MapVirtualKeyW(CpuState *restrict cpu) {
+    const uint32_t code = isaac_arg(cpu, 0), type = isaac_arg(cpu, 1);
+    uint16_t t[4];
+    uint32_t sc;
+    cpu->EAX = 0;
+    switch (type) {
+    case 0: cpu->EAX = isaac_mac_vk_scancode(code) & 0xFFu; break;          /* MAPVK_VK_TO_VSC */
+    case 1: cpu->EAX = isaac_mac_scancode_vk(code & 0x1FFu); break;         /* MAPVK_VSC_TO_VK */
+    case 2:                                                                 /* MAPVK_VK_TO_CHAR */
+        sc = isaac_mac_vk_scancode(code);
+        if (sc && isaac_mac_key_text(sc, 0, NULL, t) == 1) cpu->EAX = t[0] >= 'a' && t[0] <= 'z' ? t[0] - 32u : t[0];
+        break;
+    default: isaac_log("[isaac][input] MapVirtualKeyW: map type %u is not implemented", type);
+    }
+}
+/* int ToUnicode(vk, scancode, state[256], buf, cch, flags): GLFW names keys with it */
+void imp_user32__ToUnicode(CpuState *restrict cpu) {
+    const uint32_t st = isaac_arg(cpu, 2), buf = isaac_arg(cpu, 3), cch = isaac_arg(cpu, 4);
+    uint32_t sc = isaac_arg(cpu, 1) & 0x1FFu, mods = 0;
+    uint16_t t[4];
+    cpu->EAX = 0;
+    if (!sc) sc = isaac_mac_vk_scancode(isaac_arg(cpu, 0));
+    if (isaac_is_guest_range(st, 256u))
+        mods = ((isaac_r8(st + 0x10u) >> 7) & 1u) | ((isaac_r8(st + 0x14u) & 1u) << 1)
+             | ((isaac_r8(st + 0x11u) & isaac_r8(st + 0x12u) & 0x80u) ? 4u : 0u);
+    const int n = isaac_mac_key_text(sc, mods, NULL, t);
+    if (n <= 0 || (uint32_t)n > cch || !isaac_is_guest_range(buf, 2u * cch)) return;
+    for (int i = 0; i < n; ++i) isaac_w16(buf + 2u * (uint32_t)i, t[i]);
+    if ((uint32_t)n < cch) isaac_w16(buf + 2u * (uint32_t)n, 0);
+    cpu->EAX = (uint32_t)n;
+}
+
+/* ---- message pump ---- */
+void imp_user32__PeekMessageA(CpuState *restrict cpu) { imp_user32__PeekMessageW(cpu); }
+void imp_user32__GetMessageW(CpuState *restrict cpu) {
+    const uint32_t msg = isaac_arg(cpu, 0), hwnd = isaac_arg(cpu, 1), min = isaac_arg(cpu, 2), max = isaac_arg(cpu, 3);
+    for (;;) {
+        isaac_mac_pump_events();
+        if (msgq_read_into(msg, hwnd, min, max, 1u)) { cpu->EAX = isaac_r32(msg + 4u) != 0x12u; return; }
+        if (isaac_mac_headless()) { cpu->EAX = 0; return; }     /* nothing will ever come */
+        isaac_mac_wait_events(UINT32_MAX);
+    }
+}
+void imp_user32__GetMessageA(CpuState *restrict cpu) { imp_user32__GetMessageW(cpu); }
+void imp_user32__DispatchMessageA(CpuState *restrict cpu) { imp_user32__DispatchMessageW(cpu); }
+void imp_user32__WaitMessage(CpuState *restrict cpu) {
+    if (!g_msgq_count) isaac_mac_wait_events(UINT32_MAX);
+    cpu->EAX = 1;
+}
+void imp_user32__MsgWaitForMultipleObjects(CpuState *restrict cpu) {
+    if (isaac_arg(cpu, 0)) isaac_log("[isaac][ui] MsgWaitForMultipleObjects: %u handles are not waited for", isaac_arg(cpu, 0));
+    if (!g_msgq_count) isaac_mac_wait_events(isaac_arg(cpu, 3));
+    cpu->EAX = g_msgq_count ? isaac_arg(cpu, 0) : 0x102u;       /* WAIT_OBJECT_0 + n : WAIT_TIMEOUT */
+}
+void imp_user32__GetMessageTime(CpuState *restrict cpu) { cpu->EAX = g_last_msg.time; }
+void imp_user32__PostMessageW(CpuState *restrict cpu) {
+    const uint32_t hwnd = isaac_arg(cpu, 0);
+    cpu->EAX = win_find_hwnd(hwnd) >= 0;
+    if (cpu->EAX) msgq_push_to(hwnd, isaac_arg(cpu, 1), isaac_arg(cpu, 2), isaac_arg(cpu, 3));
+}
+void imp_user32__SendMessageW(CpuState *restrict cpu) {
+    const int i = win_find_hwnd(isaac_arg(cpu, 0));
+    cpu->EAX = i < 0 ? 0u : win_send(cpu, i, isaac_arg(cpu, 1), isaac_arg(cpu, 2), isaac_arg(cpu, 3));
+}
+void imp_user32__SendMessageA(CpuState *restrict cpu) { imp_user32__SendMessageW(cpu); }
+void imp_user32__DefWindowProcW(CpuState *restrict cpu) { cpu->EAX = 0; }
+void imp_user32__DefWindowProcA(CpuState *restrict cpu) { cpu->EAX = 0; }
+
+/* ---- windows ---- */
+static void unregister_class(CpuState *restrict cpu, int wide) {
+    char name[64];
+    const char *c = win_class_of(isaac_arg(cpu, 0), wide, name, sizeof name);
+    cpu->EAX = 0;
+    for (int i = 0; c && i < g_wc_n; ++i)
+        if (g_wc[i].name[0] && !strcmp(g_wc[i].name, c)) { g_wc[i].name[0] = 0; cpu->EAX = 1; return; }
+}
+void imp_user32__UnregisterClassA(CpuState *restrict cpu) { unregister_class(cpu, 0); }
+void imp_user32__UnregisterClassW(CpuState *restrict cpu) { unregister_class(cpu, 1); }
+void imp_user32__GetClassLongW(CpuState *restrict cpu) { cpu->EAX = 0; }
+
+static void create_window(CpuState *restrict cpu, int wide) {
+    static uint32_t next_hwnd = WIN_HWND_BASE;      /* never reused: a stale handle stays stale */
+    char cls[64], title[256] = "";
+    const char *c = win_class_of(isaac_arg(cpu, 1), wide, cls, sizeof cls);
+    const uint32_t name = isaac_arg(cpu, 2), style = isaac_arg(cpu, 3);
+    cpu->EAX = 0;
+    if (!c || g_win_n >= WIN_HWND_MAX) return;
+    if (name && wide) utf16_to_utf8(name, title, sizeof title);
+    else if (name) isaac_guest_cstr(name, title, sizeof title, "window title");
+    int k = -1;
+    for (int i = 0; i < g_wc_n; ++i) if (!strcmp(g_wc[i].name, c)) { k = i; break; }
+    if (k < 0) return;
+
+    const uint32_t x = isaac_arg(cpu, 4), y = isaac_arg(cpu, 5), w = isaac_arg(cpu, 6), h = isaac_arg(cpu, 7);
+    const mac_rect work = (screens(), g_scr[0].work);
+    mac_rect r = { (int32_t)x, (int32_t)y, (int32_t)w, (int32_t)h };
+    if (w == CW_DEFAULT) { r.w = work.w * 2 / 3; r.h = work.h * 2 / 3; }
+    if (x == CW_DEFAULT) { r.x = work.x + (work.w - r.w) / 2; r.y = work.y + (work.h - r.h) / 2; }
+
+    const int i = g_win_n;
+    memset(&g_win[i], 0, sizeof g_win[i]);
+    g_win[i].hwnd = next_hwnd;
+    g_win[i].style = style & ~WS_VISIBLE;
+    g_win[i].ex_style = isaac_arg(cpu, 0);
+    g_win[i].cls = k;
+    g_win[i].x = (uint32_t)r.x; g_win[i].y = (uint32_t)r.y;
+    g_win[i].w = (uint32_t)r.w; g_win[i].h = (uint32_t)r.h;
+    if (!strcmp(c, "GLFW30") && game_window() < 0) {
+        const int32_t t = caption_of(style);
+        r.y += t; r.h -= t;
+        if (r.w < 1) r.w = 1;
+        if (r.h < 1) r.h = 1;
+        if (!isaac_mac_window_open(title, r)) { isaac_log("[isaac][ui] the Cocoa window could not be created"); return; }
+        g_win[i].game = 1;
+        g_told_state = 0;
+        isaac_mac_window_client(&g_told);
+    }
+    ++next_hwnd;
+    ++g_win_n;
+    if (g_win[i].game && (style & WS_VISIBLE)) isaac_mac_window_show(1);
+    isaac_log("[isaac][ui] CreateWindowEx%c class=\"%s\" title=\"%s\" style=0x%08x client %dx%d at %d,%d -> hwnd 0x%08x%s",
+              wide ? 'W' : 'A', c, title, style, r.w, r.h, r.x, r.y, g_win[i].hwnd, g_win[i].game ? "" : " (a record)");
+    cpu->EAX = g_win[i].hwnd;
+}
+void imp_user32__CreateWindowExW(CpuState *restrict cpu) { create_window(cpu, 1); }
+void imp_user32__CreateWindowExA(CpuState *restrict cpu) { create_window(cpu, 0); }
+void imp_user32__DestroyWindow(CpuState *restrict cpu) {
+    const uint32_t h = isaac_arg(cpu, 0);
+    const int i = win_find_hwnd(h);
+    cpu->EAX = 0;
+    if (i < 0) return;
+    if (g_win[i].game) isaac_mac_window_close();
+    msgq_forget(h, 0);
+    for (int p = 0; p < WIN_PROPS; ++p) if (g_props[p].live && g_props[p].hwnd == h) g_props[p].live = 0;
+    g_win[i] = g_win[--g_win_n];
+    cpu->EAX = 1;
+}
+static int game_arg(const CpuState *cpu) {           /* arg 0 if it is the Cocoa window, else -1 */
+    const int i = win_find_hwnd(isaac_arg(cpu, 0));
+    return i >= 0 && g_win[i].game ? i : -1;
+}
+void imp_user32__ShowWindow(CpuState *restrict cpu) {
+    const int i = game_arg(cpu);
+    const uint32_t cmd = isaac_arg(cpu, 1);
+    cpu->EAX = 0;
+    if (i < 0) return;
+    const uint32_t was = (uint32_t)isaac_mac_window_visible();
+    switch (cmd) {
+    case 0: isaac_mac_window_show(0); break;                                 /* SW_HIDE */
+    case 2: case 6: case 7: isaac_mac_window_iconify(1); break;              /* SW_*MINIMIZE* */
+    default:
+        if (isaac_mac_window_iconic()) isaac_mac_window_iconify(0);
+        isaac_mac_window_show(1);
+        if (cmd == 3u || (cmd == 9u && isaac_mac_window_zoomed())) isaac_mac_window_zoom(cmd == 3u);
+        if (cmd != 4u && cmd != 8u) isaac_mac_window_activate();             /* not SW_SHOWNOACTIVATE, SW_SHOWNA */
+    }
+    tell_frame(cpu);
+    cpu->EAX = was;
+}
+void imp_user32__IsWindow(CpuState *restrict cpu) { cpu->EAX = win_find_hwnd(isaac_arg(cpu, 0)) >= 0; }
+void imp_user32__IsWindowVisible(CpuState *restrict cpu) { cpu->EAX = game_arg(cpu) >= 0 && isaac_mac_window_visible(); }
+void imp_user32__IsIconic(CpuState *restrict cpu) { cpu->EAX = game_arg(cpu) >= 0 && isaac_mac_window_iconic(); }
+void imp_user32__IsZoomed(CpuState *restrict cpu) { cpu->EAX = game_arg(cpu) >= 0 && isaac_mac_window_zoomed(); }
+static void activate(CpuState *restrict cpu) {
+    const int i = game_arg(cpu);
+    if (i >= 0) isaac_mac_window_activate();
+    cpu->EAX = i >= 0;
+}
+void imp_user32__BringWindowToTop(CpuState *restrict cpu) { activate(cpu); }
+void imp_user32__SetForegroundWindow(CpuState *restrict cpu) { activate(cpu); }
+void imp_user32__SetFocus(CpuState *restrict cpu) {
+    const uint32_t before = isaac_input_focused_hwnd();
+    activate(cpu);
+    cpu->EAX = before;
+}
+void imp_user32__FlashWindow(CpuState *restrict cpu) { isaac_mac_window_flash(); cpu->EAX = 1; }
+void imp_user32__SetWindowTextW(CpuState *restrict cpu) {
+    char t[256];
+    utf16_to_utf8(isaac_arg(cpu, 1), t, sizeof t);
+    if (game_arg(cpu) >= 0) isaac_mac_window_title(t);
+    cpu->EAX = 1;
+}
+static void style_long(CpuState *restrict cpu, int set) {
+    const int i = win_find_hwnd(isaac_arg(cpu, 0)), index = (int)isaac_arg(cpu, 1);
+    cpu->EAX = 0;
+    if (i < 0) return;
+    if (index != -16 && index != -20) {              /* GWL_STYLE, GWL_EXSTYLE */
+        isaac_log("[isaac][ui] Get/SetWindowLong index %d is not implemented", index);
+        return;
+    }
+    uint32_t *v = index == -16 ? &g_win[i].style : &g_win[i].ex_style;
+    cpu->EAX = *v;
+    if (index == -16 && g_win[i].game)
+        cpu->EAX |= (isaac_mac_window_visible() ? WS_VISIBLE : 0u) | (isaac_mac_window_iconic() ? WS_MINIMIZE : 0u)
+                  | (isaac_mac_window_zoomed() ? WS_MAXIMIZE : 0u);
+    if (set) *v = index == -16 ? isaac_arg(cpu, 2) & ~(WS_VISIBLE | WS_MINIMIZE | WS_MAXIMIZE) : isaac_arg(cpu, 2);
+}
+void imp_user32__GetWindowLongA(CpuState *restrict cpu) { style_long(cpu, 0); }
+void imp_user32__GetWindowLongW(CpuState *restrict cpu) { style_long(cpu, 0); }
+void imp_user32__SetWindowLongA(CpuState *restrict cpu) { style_long(cpu, 1); }
+void imp_user32__SetWindowLongW(CpuState *restrict cpu) { style_long(cpu, 1); }
+void imp_user32__AdjustWindowRectEx(CpuState *restrict cpu) {
+    const uint32_t r = isaac_arg(cpu, 0);
+    cpu->EAX = isaac_is_guest_range(r, 16u);
+    if (cpu->EAX) isaac_w32(r + 4u, isaac_r32(r + 4u) - (uint32_t)caption_of(isaac_arg(cpu, 1)));
+}
+/* Put the window's outer rectangle at r. A captionless one that covers its
+ * display is a request for full screen (the game asks for one pixel more). */
+static void set_outer(const CpuState *cpu, int i, mac_rect r) {
+    g_win[i].x = (uint32_t)r.x; g_win[i].y = (uint32_t)r.y;
+    g_win[i].w = (uint32_t)r.w; g_win[i].h = (uint32_t)r.h;
+    if (!g_win[i].game) return;
+    const int32_t t = caption_of(g_win[i].style);
+    r.y += t; r.h -= t;
+    if (r.w < 1) r.w = 1;
+    if (r.h < 1) r.h = 1;
+    const mac_rect b = g_scr[screen_of(r)].bounds;
+    const int covers = r.x <= b.x && r.y <= b.y && r.x + r.w >= b.x + b.w && r.y + r.h >= b.y + b.h;
+    isaac_mac_window_place(r, (g_win[i].style & WS_POPUP) && covers);
+    tell_frame(cpu);
+}
+void imp_user32__SetWindowPos(CpuState *restrict cpu) {
+    const int i = win_find_hwnd(isaac_arg(cpu, 0));
+    const uint32_t flags = isaac_arg(cpu, 6);
+    cpu->EAX = 0;
+    if (i < 0) return;
+    if ((flags & 3u) != 3u) {                        /* not SWP_NOSIZE | SWP_NOMOVE */
+        mac_rect r = win_outer(i);
+        if (!(flags & 2u)) { r.x = (int32_t)isaac_arg(cpu, 2); r.y = (int32_t)isaac_arg(cpu, 3); }
+        if (!(flags & 1u)) { r.w = (int32_t)isaac_arg(cpu, 4); r.h = (int32_t)isaac_arg(cpu, 5); }
+        set_outer(cpu, i, r);
+    }
+    if (g_win[i].game && (flags & 0xC0u)) isaac_mac_window_show((flags & 0x40u) != 0);
+    cpu->EAX = 1;
+}
+void imp_user32__MoveWindow(CpuState *restrict cpu) {
+    const int i = win_find_hwnd(isaac_arg(cpu, 0));
+    cpu->EAX = i >= 0;
+    if (i >= 0) set_outer(cpu, i, (mac_rect){ (int32_t)isaac_arg(cpu, 1), (int32_t)isaac_arg(cpu, 2),
+                                              (int32_t)isaac_arg(cpu, 3), (int32_t)isaac_arg(cpu, 4) });
+}
+/* WINDOWPLACEMENT: length, flags, showCmd, ptMin, ptMax, rcNormalPosition */
+void imp_user32__GetWindowPlacement(CpuState *restrict cpu) {
+    const int i = win_find_hwnd(isaac_arg(cpu, 0));
+    const uint32_t p = isaac_arg(cpu, 1);
+    cpu->EAX = 0;
+    if (i < 0 || !isaac_is_guest_range(p, 44u)) return;
+    for (uint32_t o = 4; o < 44u; o += 4u) isaac_w32(p + o, 0);
+    isaac_w32(p, 44u);
+    isaac_w32(p + 8u, !g_win[i].game ? 1u : isaac_mac_window_iconic() ? 2u : isaac_mac_window_zoomed() ? 3u : 1u);
+    put_rect(p + 28u, win_outer(i));
+    cpu->EAX = 1;
+}
+void imp_user32__SetWindowPlacement(CpuState *restrict cpu) {
+    const int i = win_find_hwnd(isaac_arg(cpu, 0));
+    const uint32_t p = isaac_arg(cpu, 1);
+    cpu->EAX = 0;
+    if (i < 0 || !isaac_is_guest_range(p, 44u)) return;
+    set_outer(cpu, i, get_rect(p + 28u));
+    if (g_win[i].game) {
+        const uint32_t show = isaac_r32(p + 8u);
+        isaac_mac_window_show(show != 0);
+        if (show == 3u) isaac_mac_window_zoom(1);
+        tell_frame(cpu);
+    }
+    cpu->EAX = 1;
+}
+static void window_rect(CpuState *restrict cpu, int client) {
+    const int i = win_find_hwnd(isaac_arg(cpu, 0));
+    const uint32_t out = isaac_arg(cpu, 1);
+    cpu->EAX = i >= 0 && isaac_is_guest_range(out, 16u);
+    if (!cpu->EAX) return;
+    mac_rect r = client ? win_client(i) : win_outer(i);
+    if (client) r.x = r.y = 0;
+    put_rect(out, r);
+}
+void imp_user32__GetWindowRect(CpuState *restrict cpu) { window_rect(cpu, 0); }
+void imp_user32__GetClientRect(CpuState *restrict cpu) { window_rect(cpu, 1); }
+static void translate_point(CpuState *restrict cpu, int sign) {
+    const int i = win_find_hwnd(isaac_arg(cpu, 0));
+    const uint32_t p = isaac_arg(cpu, 1);
+    cpu->EAX = i >= 0 && isaac_is_guest_range(p, 8u);
+    if (!cpu->EAX) return;
+    const mac_rect c = win_client(i);
+    isaac_w32(p, isaac_r32(p) + (uint32_t)(sign * c.x));
+    isaac_w32(p + 4u, isaac_r32(p + 4u) + (uint32_t)(sign * c.y));
+}
+void imp_user32__ClientToScreen(CpuState *restrict cpu) { translate_point(cpu, 1); }
+void imp_user32__ScreenToClient(CpuState *restrict cpu) { translate_point(cpu, -1); }
+void imp_user32__WindowFromPoint(CpuState *restrict cpu) {
+    cpu->EAX = isaac_mac_window_at((int32_t)isaac_arg(cpu, 0), (int32_t)isaac_arg(cpu, 1)) ? main_hwnd() : 0u;
+}
+void imp_user32__PtInRect(CpuState *restrict cpu) {
+    const uint32_t p = isaac_arg(cpu, 0);
+    cpu->EAX = 0;
+    if (!isaac_is_guest_range(p, 16u)) return;
+    const mac_rect r = get_rect(p);
+    const int32_t x = (int32_t)isaac_arg(cpu, 1), y = (int32_t)isaac_arg(cpu, 2);
+    cpu->EAX = x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+}
+
+/* ---- monitors ---- */
+void imp_user32__MonitorFromWindow(CpuState *restrict cpu) {
+    const int i = win_find_hwnd(isaac_arg(cpu, 0));
+    cpu->EAX = HMON_BASE + (i < 0 ? 0u : screen_of(win_outer(i)));
+}
+void imp_user32__EnumDisplayMonitors(CpuState *restrict cpu) {
+    const uint32_t proc = isaac_arg(cpu, 2), data = isaac_arg(cpu, 3);
+    const uint32_t rc = isaac_guest_alloc(16u);
+    cpu->EAX = 0;
+    if (!rc) return;
+    uint32_t go = 1;
+    for (unsigned i = 0; go && i < screens(); ++i) {
+        put_rect(rc, g_scr[i].bounds);
+        const uint32_t args[4] = { HMON_BASE + i, 0, rc, data };
+        go = isaac_guest_callv(cpu, proc, 0, 4, args);
+    }
+    isaac_guest_free(rc);
+    cpu->EAX = go != 0;
+}
+void imp_user32__GetMonitorInfoW(CpuState *restrict cpu) {
+    const uint32_t k = isaac_arg(cpu, 0) - HMON_BASE, mi = isaac_arg(cpu, 1);
+    cpu->EAX = 0;
+    if (k >= screens() || !isaac_is_guest_range(mi, 40u)) return;
+    put_rect(mi + 4u, g_scr[k].bounds);
+    put_rect(mi + 20u, g_scr[k].work);
+    isaac_w32(mi + 36u, k == 0);                     /* MONITORINFOF_PRIMARY */
+    if (isaac_r32(mi) >= 104u) {                     /* MONITORINFOEXW */
+        char name[32];
+        snprintf(name, sizeof name, "\\\\.\\DISPLAY%u", k + 1u);
+        put_wstr(mi + 40u, name, 32);
+    }
+    cpu->EAX = 1;
+}
+/* DISPLAY_DEVICEW and DEVMODEW: the layouts are described above put_wstr. */
+void imp_user32__EnumDisplayDevicesW(CpuState *restrict cpu) {
+    const uint32_t dev = isaac_arg(cpu, 0), idx = isaac_arg(cpu, 1), out = isaac_arg(cpu, 2);
+    const int k = dev ? screen_named(dev) : idx < screens() ? (int)idx : -1;
+    char name[48];
+    cpu->EAX = 0;
+    if (k < 0 || (dev && idx) || !isaac_is_guest_range(out, 840u)) return;
+    for (uint32_t i = 4; i < 840u; i += 4) isaac_w32(out + i, 0);
+    snprintf(name, sizeof name, dev ? "\\\\.\\DISPLAY%d\\Monitor0" : "\\\\.\\DISPLAY%d", k + 1);
+    put_wstr(out + 4u, name, 32);
+    put_wstr(out + 68u, dev ? g_scr[k].name : "Apple GPU", 128);
+    isaac_w32(out + 324u, dev ? 0x3u : 0x1u | (k == 0 ? 0x4u : 0u));    /* ACTIVE, ATTACHED; PRIMARY */
+    cpu->EAX = 1;
+}
+static void enum_settings(CpuState *restrict cpu) {
+    const uint32_t mode = isaac_arg(cpu, 1), dm = isaac_arg(cpu, 2);
+    const int k = screen_named(isaac_arg(cpu, 0));
+    cpu->EAX = 0;
+    if (k < 0 || !isaac_is_guest_range(dm, 220u)) return;
+    const uint32_t i = mode >= 0xFFFFFFFEu ? 0u : mode;                 /* ENUM_CURRENT / REGISTRY_SETTINGS */
+    if (i >= modes((unsigned)k)) return;
+    char name[32];
+    for (uint32_t o = 0; o < 220u; o += 4) isaac_w32(dm + o, 0);
+    snprintf(name, sizeof name, "\\\\.\\DISPLAY%d", k + 1);
+    put_wstr(dm, name, 32);
+    isaac_w16(dm + 64u, 0x0401);
+    isaac_w16(dm + 66u, 0x0401);
+    isaac_w16(dm + 68u, 220);
+    isaac_w32(dm + 72u, 0x5C0020u);          /* POSITION BITSPERPEL PELSWIDTH PELSHEIGHT DISPLAYFREQUENCY */
+    isaac_w32(dm + 76u, (uint32_t)g_scr[k].bounds.x);
+    isaac_w32(dm + 80u, (uint32_t)g_scr[k].bounds.y);
+    isaac_w32(dm + 168u, 32);
+    isaac_w32(dm + 172u, g_modes[i].w);
+    isaac_w32(dm + 176u, g_modes[i].h);
+    isaac_w32(dm + 184u, g_modes[i].hz);
+    cpu->EAX = 1;
+}
+void imp_user32__EnumDisplaySettingsW(CpuState *restrict cpu) { enum_settings(cpu); }
+void imp_user32__EnumDisplaySettingsExW(CpuState *restrict cpu) { enum_settings(cpu); }
+/* The display is never switched: a full-screen window has all of it, and the
+ * game asks for the current mode. Anything else is refused, aloud. */
+void imp_user32__ChangeDisplaySettingsExW(CpuState *restrict cpu) {
+    const uint32_t dm = isaac_arg(cpu, 1);
+    const int k = screen_named(isaac_arg(cpu, 0));
+    cpu->EAX = 0;                            /* DISP_CHANGE_SUCCESSFUL */
+    if (!dm) return;
+    if (k >= 0 && isaac_is_guest_range(dm, 220u) && modes((unsigned)k)
+        && isaac_r32(dm + 172u) == g_modes[0].w && isaac_r32(dm + 176u) == g_modes[0].h) return;
+    isaac_log("[isaac][ui] ChangeDisplaySettingsExW: the display mode is not changed on macOS");
+    cpu->EAX = (uint32_t)-2;                 /* DISP_CHANGE_BADMODE */
+}
+void imp_user32__GetSystemMetrics(CpuState *restrict cpu) {
+    const unsigned n = screens();
+    const mac_rect b = g_scr[0].bounds, w = g_scr[0].work;
+    int32_t l = b.x, t = b.y, r = b.x + b.w, d = b.y + b.h;
+    for (unsigned i = 1; i < n; ++i) {
+        const mac_rect s = g_scr[i].bounds;
+        if (s.x < l) l = s.x;
+        if (s.y < t) t = s.y;
+        if (s.x + s.w > r) r = s.x + s.w;
+        if (s.y + s.h > d) d = s.y + s.h;
+    }
+    const int32_t k = (int32_t)(g_scr[0].dpi / 96u);
+    int32_t v = 0;
+    switch (isaac_arg(cpu, 0)) {
+    case 0:  v = b.w; break;                 /* SM_CXSCREEN */
+    case 1:  v = b.h; break;
+    case 4:  v = isaac_mac_titlebar(); break;/* SM_CYCAPTION */
+    case 11: case 12: case 13: case 14: v = 32 * k; break;      /* icon, cursor */
+    case 16: v = w.w; break;                 /* SM_CXFULLSCREEN */
+    case 17: v = w.h - isaac_mac_titlebar(); break;
+    case 19: case 75: case 91: v = 1; break; /* mouse, wheel, horizontal wheel */
+    case 43: v = 5; break;                   /* SM_CMOUSEBUTTONS */
+    case 49: case 50: v = 16 * k; break;     /* small icon */
+    case 76: v = l; break;                   /* SM_*VIRTUALSCREEN */
+    case 77: v = t; break;
+    case 78: v = r - l; break;
+    case 79: v = d - t; break;
+    case 80: v = (int32_t)n; break;          /* SM_CMONITORS */
+    default: break;                          /* frames have no width; no remote session */
+    }
+    cpu->EAX = (uint32_t)v;
+}
+
+/* ---- device contexts ---- */
+void imp_user32__GetDC(CpuState *restrict cpu) {
+    const uint32_t h = isaac_arg(cpu, 0);
+    cpu->EAX = !h ? DC_SCREEN : win_find_hwnd(h) >= 0 ? DC_WINDOW | (h & 0x7FFFu) : 0u;
+}
+void imp_user32__ReleaseDC(CpuState *restrict cpu) { cpu->EAX = 1; }
+int isaac_win_dc_is_game(uint32_t dc) {
+    const int i = game_window();
+    return i >= 0 && dc == (DC_WINDOW | (g_win[i].hwnd & 0x7FFFu));
+}
+void imp_gdi32__CreateDCW(CpuState *restrict cpu) {
+    const int k = screen_named(isaac_arg(cpu, 1));
+    cpu->EAX = k < 0 ? 0u : DC_SCREEN + (uint32_t)k;
+}
+void imp_gdi32__DeleteDC(CpuState *restrict cpu) { cpu->EAX = 1; }
+void imp_gdi32__DeleteObject(CpuState *restrict cpu) { cpu->EAX = 1; }
+void imp_gdi32__GetDeviceCaps(CpuState *restrict cpu) {
+    const uint32_t dc = isaac_arg(cpu, 0);
+    const unsigned n = screens();
+    const mac_screen *s = &g_scr[dc >= DC_SCREEN && dc < DC_SCREEN + n ? dc - DC_SCREEN : 0];
+    switch (isaac_arg(cpu, 1)) {
+    case 4:   cpu->EAX = s->mm_w; break;                /* HORZSIZE, VERTSIZE */
+    case 6:   cpu->EAX = s->mm_h; break;
+    case 8:   case 118: cpu->EAX = (uint32_t)s->bounds.w; break;
+    case 10:  case 117: cpu->EAX = (uint32_t)s->bounds.h; break;
+    case 12:  cpu->EAX = 32; break;                     /* BITSPIXEL */
+    case 14:  cpu->EAX = 1; break;                      /* PLANES */
+    case 88:  case 90: cpu->EAX = s->dpi; break;        /* LOGPIXELSX/Y */
+    case 116: cpu->EAX = s->hz; break;                  /* VREFRESH */
+    default:  cpu->EAX = 0; break;
+    }
+}
+/* The game's gamma is a shader; the display's own ramp stays the user's. */
+void imp_gdi32__GetDeviceGammaRamp(CpuState *restrict cpu) { cpu->EAX = 0; }
+void imp_gdi32__SetDeviceGammaRamp(CpuState *restrict cpu) {
+    isaac_log("[isaac][ui] SetDeviceGammaRamp is not implemented");
+    cpu->EAX = 0;
+}
+/* Only GLFW's glfwCreateCursor, glfwSetWindowIcon and transparent windows
+ * come here, and the game calls none of them. */
+static void no_gdi(CpuState *restrict cpu, const char *name) {
+    isaac_log("[isaac][ui] %s is not implemented (custom cursors and icons, transparency)", name);
+    cpu->EAX = 0;
+}
+void imp_gdi32__CreateDIBSection(CpuState *restrict cpu) { no_gdi(cpu, "CreateDIBSection"); }
+void imp_gdi32__CreateBitmap(CpuState *restrict cpu) { no_gdi(cpu, "CreateBitmap"); }
+void imp_gdi32__CreateRectRgn(CpuState *restrict cpu) { no_gdi(cpu, "CreateRectRgn"); }
+void imp_user32__CreateIconIndirect(CpuState *restrict cpu) { no_gdi(cpu, "CreateIconIndirect"); }
+
+/* ---- cursor ---- */
+void imp_user32__LoadCursorW(CpuState *restrict cpu) {
+    const uint32_t id = isaac_arg(cpu, 1);
+    cpu->EAX = id < 0x10000u ? CURSOR_TOKEN | id : ICON_TOKEN;
+}
+void imp_user32__LoadImageW(CpuState *restrict cpu) {
+    const uint32_t id = isaac_arg(cpu, 1);
+    cpu->EAX = isaac_arg(cpu, 2) == 2u && id < 0x10000u ? CURSOR_TOKEN | id : ICON_TOKEN;     /* IMAGE_CURSOR */
+}
+void imp_user32__DestroyIcon(CpuState *restrict cpu) { cpu->EAX = 1; }
+void imp_user32__SetCursor(CpuState *restrict cpu) {
+    static uint32_t current = CURSOR_TOKEN | 32512u;
+    const uint32_t c = isaac_arg(cpu, 0);
+    cpu->EAX = current;
+    current = c;
+    int shape = MAC_CURSOR_ARROW;
+    if (!c) shape = MAC_CURSOR_NONE;
+    else switch (c & 0xFFFFu) {
+    case 32513: shape = MAC_CURSOR_IBEAM; break;
+    case 32515: shape = MAC_CURSOR_CROSS; break;
+    case 32649: shape = MAC_CURSOR_HAND; break;
+    case 32644: shape = MAC_CURSOR_SIZE_EW; break;
+    case 32645: shape = MAC_CURSOR_SIZE_NS; break;
+    default: break;
+    }
+    isaac_mac_cursor_shape(shape);
+}
+void imp_user32__GetCursorPos(CpuState *restrict cpu) {
+    const uint32_t p = isaac_arg(cpu, 0);
+    int32_t x, y;
+    cpu->EAX = isaac_is_guest_range(p, 8u);
+    if (!cpu->EAX) return;
+    isaac_mac_cursor_pos(&x, &y);
+    isaac_w32(p, (uint32_t)x);
+    isaac_w32(p + 4u, (uint32_t)y);
+}
+void imp_user32__SetCursorPos(CpuState *restrict cpu) {
+    const int32_t x = (int32_t)isaac_arg(cpu, 0), y = (int32_t)isaac_arg(cpu, 1);
+    isaac_mac_cursor_warp(x, y);
+    /* Windows reports the move; macOS does not */
+    mac_rect c;
+    isaac_mac_window_client(&c);
+    if (x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + c.h) isaac_input_mouse_move(x - c.x, y - c.y);
+    cpu->EAX = 1;
+}
+void imp_user32__ClipCursor(CpuState *restrict cpu) {
+    const uint32_t p = isaac_arg(cpu, 0);
+    if (p && isaac_is_guest_range(p, 16u)) {
+        const mac_rect r = get_rect(p);
+        isaac_mac_cursor_clip(&r);
+    } else isaac_mac_cursor_clip(NULL);
+    cpu->EAX = 1;
+}
+
+/* ---- clipboard ---- */
+/* Handles are GlobalAlloc's, which are plain guest pointers. The block handed
+ * out by GetClipboardData belongs to the clipboard until the next request. */
+#define CF_TEXT        1u
+#define CF_UNICODETEXT 13u
+static uint32_t g_clip_block;
+void imp_user32__OpenClipboard(CpuState *restrict cpu) { cpu->EAX = 1; }
+void imp_user32__CloseClipboard(CpuState *restrict cpu) { cpu->EAX = 1; }
+void imp_user32__EmptyClipboard(CpuState *restrict cpu) { cpu->EAX = 1; }    /* SetClipboardData replaces */
+void imp_user32__GetClipboardData(CpuState *restrict cpu) {
+    const uint32_t format = isaac_arg(cpu, 0);
+    cpu->EAX = 0;
+    if (format != CF_TEXT && format != CF_UNICODETEXT) return;
+    char *s = isaac_mac_clipboard_get();
+    if (!s) return;
+    const size_t len = strlen(s);                    /* UTF-16 never has more units than UTF-8 bytes */
+    if (len < 1u << 24) {
+        if (g_clip_block) isaac_guest_free(g_clip_block);
+        g_clip_block = isaac_guest_alloc(2u * (uint32_t)len + 2u);
+    }
+    if (len < 1u << 24 && g_clip_block) {
+        uint32_t o = g_clip_block;
+        for (const char *p = s; *p; ) {
+            const uint32_t c = utf8_next(&p);
+            if (format == CF_TEXT) { *(uint8_t *)isaac_g(o) = c < 0x100u ? (uint8_t)c : '?'; ++o; }
+            else if (c < 0x10000u) { isaac_w16(o, (uint16_t)c); o += 2u; }
+            else {
+                isaac_w16(o, (uint16_t)(0xD7C0u + (c >> 10)));
+                isaac_w16(o + 2u, (uint16_t)(0xDC00u | (c & 0x3FFu)));
+                o += 4u;
+            }
+        }
+        if (format == CF_TEXT) *(uint8_t *)isaac_g(o) = 0; else isaac_w16(o, 0);
+        cpu->EAX = g_clip_block;
+    }
+    free(s);
+}
+void imp_user32__SetClipboardData(CpuState *restrict cpu) {
+    const uint32_t format = isaac_arg(cpu, 0), h = isaac_arg(cpu, 1);
+    cpu->EAX = 0;
+    if (format != CF_UNICODETEXT || !isaac_is_guest_range(h, 2u)) {
+        isaac_log("[isaac][ui] SetClipboardData: format %u is not implemented", format);
+        return;
+    }
+    size_t units = 0;
+    while (isaac_is_guest_range(h + 2u * (uint32_t)units, 2u) && isaac_r16(h + 2u * (uint32_t)units)) ++units;
+    char *s = malloc(3u * units + 2u);
+    if (!s) return;
+    utf16_to_utf8(h, s, 3u * units + 2u);
+    if (isaac_mac_clipboard_set(s)) {
+        isaac_guest_free(h);                         /* the clipboard owns it now, and has copied it */
+        cpu->EAX = h;
+    }
+    free(s);
+}
+
+/* ---- shell32: files are never dropped on the window ---- */
+void imp_shell32__DragAcceptFiles(CpuState *restrict cpu) { cpu->EAX = 0; }
+void imp_shell32__DragQueryFileW(CpuState *restrict cpu) { cpu->EAX = 0; }
+void imp_shell32__DragQueryPoint(CpuState *restrict cpu) { cpu->EAX = 0; }
+void imp_shell32__DragFinish(CpuState *restrict cpu) { cpu->EAX = 0; }
+#endif /* ISAAC_NATIVE */

@@ -3,8 +3,8 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#ifdef __EMSCRIPTEN__
-#include <emscripten.h>
+#if defined(__EMSCRIPTEN__) || defined(ISAAC_NATIVE)
+#include <emscripten.h>      /* native: scripts/recomp/macos/compat */
 #else
 /* The single-instruction oracle (scripts/recomp/oracle/wideops.py) builds
  * this file with a native compiler; the wall clock and the forced exit
@@ -58,6 +58,34 @@ void recomp_trace_ebx_va(uint32_t va, uint32_t ebx, uint32_t esp, uint32_t ebp) 
 }
 
 
+#ifdef ISAAC_NATIVE
+/* What SSE returns when the result is NaN: the first NaN operand, quieted; the
+ * negative default NaN when neither operand was one (an invalid operation). */
+RECOMP_COLD float recomp_nan_f32(float a, float b) {
+  if (a != a) return recomp_bits2f32(recomp_f322bits(a) | 0x00400000u);
+  if (b != b) return recomp_bits2f32(recomp_f322bits(b) | 0x00400000u);
+  return recomp_bits2f32(0xffc00000u);
+}
+RECOMP_COLD double recomp_nan_f64(double a, double b) {
+  if (a != a) return recomp_bits2f64(recomp_f642bits(a) | 0x0008000000000000ull);
+  if (b != b) return recomp_bits2f64(recomp_f642bits(b) | 0x0008000000000000ull);
+  return recomp_bits2f64(0xfff8000000000000ull);
+}
+/* The x87 takes the NaN with the larger significand, the positive one of two
+ * equal ones. Values are quieted when loaded, so both are quiet here. */
+RECOMP_COLD double recomp_nan_x87(double x, double y) {
+  uint64_t a = recomp_f642bits(x), b = recomp_f642bits(y);
+  int na = x != x, nb = y != y;
+  a |= 0x0008000000000000ull;
+  b |= 0x0008000000000000ull;
+  if (!na && !nb) return recomp_bits2f64(0xfff8000000000000ull);
+  if (!nb) return recomp_bits2f64(a);
+  if (!na) return recomp_bits2f64(b);
+  uint64_t ma = a << 1, mb = b << 1;
+  if (ma != mb) return recomp_bits2f64(ma > mb ? a : b);
+  return recomp_bits2f64(a >> 63 ? b : a);
+}
+#else
 uint64_t recomp_fsqrt_f64(uint64_t a) { return recomp_f642bits(sqrt(recomp_bits2f64(a))); }
 uint32_t recomp_fsqrt_f32(uint32_t a) { return recomp_f322bits(sqrtf(recomp_bits2f32(a))); }
 uint32_t recomp_fceil_f32(uint32_t a) { return recomp_f322bits(ceilf(recomp_bits2f32(a))); }
@@ -66,6 +94,7 @@ uint32_t recomp_ffloor_f32(uint32_t a) { return recomp_f322bits(floorf(recomp_bi
 uint64_t recomp_ffloor_f64(uint64_t a) { return recomp_f642bits(floor(recomp_bits2f64(a))); }
 uint32_t recomp_fround_f32(uint32_t a) { return recomp_f322bits(nearbyintf(recomp_bits2f32(a))); }
 uint64_t recomp_fround_f64(uint64_t a) { return recomp_f642bits(nearbyint(recomp_bits2f64(a))); }
+#endif
 
 /* ---- boundary --------------------------------------------------- */
 
@@ -159,8 +188,8 @@ uint32_t recomp_other_out(CpuState *s, uint32_t port,
 #endif
 #define ISAAC_CPUID_SCRATCH_VA (ISAAC_TEB_VA + 0x4040u)
 
-static uint32_t *recomp_cpuid_record(uint32_t leaf) {
-  uint32_t *rec = (uint32_t *)(uintptr_t)ISAAC_CPUID_SCRATCH_VA;
+static uint32_t recomp_cpuid_record(uint32_t leaf) {
+  uint32_t *rec = (uint32_t *)RECOMP_PTR(ISAAC_CPUID_SCRATCH_VA);
   uint32_t eax = 0, ebx = 0, ecx = 0, edx = 0;
   switch (leaf) {
     case 0x00000000u:
@@ -190,14 +219,14 @@ static uint32_t *recomp_cpuid_record(uint32_t leaf) {
   rec[1] = ebx;
   rec[2] = edx;   /* NB: record order matches the lifted join's reads */
   rec[3] = ecx;
-  return rec;
+  return ISAAC_CPUID_SCRATCH_VA;
 }
 
 #define DEF_CPUID(NAME)                                                  \
   uint32_t recomp_other_##NAME(CpuState *s,          \
                                                      uint32_t leaf) {      \
     (void)s;                                                              \
-    return (uint32_t)(uintptr_t)recomp_cpuid_record(leaf);                \
+    return recomp_cpuid_record(leaf);                                     \
   }
 
 DEF_CPUID(cpuid)
@@ -528,8 +557,7 @@ static void rc_body_psraw(uint8_t *out, const uint8_t *x, const uint8_t *y) {
 }
 static void rc_body_divps(uint8_t *out, const uint8_t *x, const uint8_t *y) {
   for (int i = 0; i < 4; ++i) {
-    float a, b; memcpy(&a, x + 4 * i, 4); memcpy(&b, y + 4 * i, 4);
-    float r = a / b; memcpy(out + 4 * i, &r, 4);
+    recomp_wr32(out + 4 * i, recomp_fdiv_f32(recomp_rd32(x + 4 * i), recomp_rd32(y + 4 * i)));
   }
 }
 static void rc_body_maxps(uint8_t *out, const uint8_t *x, const uint8_t *y) {

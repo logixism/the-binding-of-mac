@@ -10,6 +10,7 @@ formula is off by 0xE00 for .rdata in this image, which is exactly the class of
 error that produces plausible-looking garbage.
 """
 
+import os
 import struct
 from pathlib import Path
 
@@ -24,7 +25,7 @@ DIR_NAMES = [
 ]
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-TARGET = REPO_ROOT / "tools" / "isaac-ng.unpacked.exe"
+TARGET = Path(os.environ.get("ISAAC_EXE") or REPO_ROOT / "tools" / "isaac-ng.unpacked.exe")
 OUT_DIR = REPO_ROOT / "output" / "recomp" / "host"
 CENSUS_DIR = REPO_ROOT / "output" / "recomp" / "census"
 

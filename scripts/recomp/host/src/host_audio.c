@@ -54,7 +54,7 @@
 #include <wasm_simd128.h>
 #endif
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) || defined(ISAAC_NATIVE)
 #include <emscripten.h>
 #else
 static double emscripten_get_now(void) { return 0.0; }
@@ -746,6 +746,11 @@ static void pump_call(const CpuState *cpu, uint32_t fn, uint32_t self, uint32_t 
 }
 
 void isaac_audio_pump(const CpuState *cpu) {
+#ifdef ISAAC_NATIVE
+    /* the real device's events, and its loss, whether or not the watcher runs */
+    { extern int isaac_al_send_device_event(CpuState *restrict cpu);
+      if (cpu) isaac_al_send_device_event((CpuState *)cpu); }
+#endif
     if (!g_pump_this || !cpu) return;
     if (!isaac_is_guest_va(g_pump_this + 8u)) return;
     if (*(const uint8_t *)isaac_g(g_pump_this + 4u) & 4u) return;   /* stopping */
@@ -805,8 +810,10 @@ void isaac_audio_pump(const CpuState *cpu) {
      * device-changed event it is waiting for. Its handler sets the audio
      * manager's drain flag, which is the gate on everything downstream
      * (round 22). */
+#ifndef ISAAC_NATIVE
     { extern int isaac_al_send_device_event(CpuState *restrict cpu);
       isaac_al_send_device_event((CpuState *)cpu); }
+#endif
     /* The watcher's own loop now runs as a per-frame slice (round 24), so
      * this no longer calls its step/idle pair; what stays here is the
      * device-event delivery above and the census. */
@@ -816,6 +823,9 @@ void isaac_audio_pump(const CpuState *cpu) {
 
 void isaac_audio_report(void) {
     { extern void isaac_al_census(void); isaac_al_census(); }
+#ifdef ISAAC_NATIVE
+    { extern int isaac_mac_audio_live(void); if (isaac_mac_audio_live()) return; }   /* the model below was not used */
+#endif
     if (g_stat_queue_full)
         isaac_log("[isaac][audio] AL_MAX_QUEUE reached %u times, %u entries dropped",
                   g_stat_queue_full, g_stat_queue_dropped);

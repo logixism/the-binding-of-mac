@@ -1057,6 +1057,9 @@ PURGE_PATCHES: dict[str, tuple[int, int]] = {
     # bakes 8 / 12 from gen_shims.py and matches nothing here).
     "imp_msvcp140____0__basic_iostream_DU__char_traits_D_std___std__QAE_PAV__basic_streambuf_DU__char_traits_D_std___1__Z": (4, 8),
     "imp_msvcp140____0__basic_ostream_DU__char_traits_D_std___std__QAE_PAV__basic_streambuf_DU__char_traits_D_std___1__N_Z": (8, 12),
+    # (HANDLE, DWORD64, PDWORD, struct *): the address takes two slots
+    "imp_dbghelp__SymGetSymFromAddr64": (16, 20),
+    "imp_dbghelp__SymGetLineFromAddr64": (16, 20),
     "imp_msvcp140____0_Lockit_std__QAE_H_Z": (36, 4),
     "imp_msvcp140___widen___basic_ios_DU__char_traits_D_std___std__QBEDD_Z": (12, 4),
 }

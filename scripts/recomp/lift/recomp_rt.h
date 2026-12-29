@@ -29,7 +29,10 @@ extern "C" {
 #define RECOMP_MEM_IDENTITY 1
 #endif
 
-#if RECOMP_MEM_IDENTITY
+#ifdef ISAAC_NATIVE
+/* arm64 macOS: the guest's 4 GiB sit at a constant base (isaac_native.h). */
+#define RECOMP_PTR(a) ((void *)(0x200000000000ull | (uint32_t)(a)))
+#elif RECOMP_MEM_IDENTITY
 #define RECOMP_PTR(a) ((void *)(uintptr_t)(uint32_t)(a))
 #else
 extern uint8_t *recomp_mem_base;
@@ -165,6 +168,9 @@ void recomp_stall_tick(void);
   } while (0)
 void recomp_mem_fault(uint32_t addr, unsigned bytes, int write);
 /* Everything the guest may legitimately touch lives below the host base. */
+#if defined(ISAAC_NATIVE) && !defined(RECOMP_GUEST_LIMIT)
+#define RECOMP_GUEST_LIMIT 0x70000000u   /* = ISAAC_GUEST_LIMIT_VA (isaac_native.h) */
+#endif
 #ifndef RECOMP_GUEST_LIMIT
 #define RECOMP_GUEST_LIMIT 0x07000000u   /* = ISAAC_HOST_BASE_VA (isaac_host.h), R39 */
 #endif
@@ -367,6 +373,43 @@ static inline uint32_t recomp_f322bits(float f) { uint32_t b; memcpy(&b, &f, 4);
 static inline double recomp_bits2f64(uint64_t b) { double d; memcpy(&d, &b, 8); return d; }
 static inline uint64_t recomp_f642bits(double d) { uint64_t b; memcpy(&b, &d, 8); return b; }
 
+#ifdef ISAAC_NATIVE
+/* arm64 agrees with SSE on every numeric result, and disagrees on NaN: its
+ * default NaN is positive (SSE's is negative), and a signalling second operand
+ * beats a quiet first one (SSE always takes the first NaN operand). Online play
+ * hashes float bits, so a NaN result is recomputed to the SDM's rule. NaN never
+ * happens in normal play: the cost is one never-taken branch per operation. */
+#pragma STDC FP_CONTRACT OFF
+#define RECOMP_COLD __attribute__((cold, noinline, const, preserve_most))
+#define RECOMP_IS_NAN(v) __builtin_expect((v) != (v), 0)
+/* float in, float out: a result merged in an integer register would cost two
+ * register-file crossings on every operation of a dependent chain */
+RECOMP_COLD float recomp_nan_f32(float a, float b);
+RECOMP_COLD double recomp_nan_f64(double a, double b);
+RECOMP_COLD double recomp_nan_x87(double a, double b);
+
+#define RECOMP_DEF_FLT2(OP, SYM, SFX, FTY, UTY, B2F, F2B)                      \
+  static inline UTY recomp_##OP##_##SFX(UTY a, UTY b) {                        \
+    FTY x = B2F(a), y = B2F(b), r = x SYM y;                                   \
+    if (RECOMP_IS_NAN(r)) r = recomp_nan_##SFX(x, y);                          \
+    return F2B(r);                                                             \
+  }
+#define RECOMP_DEF_FLT(SFX, FTY, UTY, B2F, F2B, SIGN)                          \
+  RECOMP_DEF_FLT2(fadd, +, SFX, FTY, UTY, B2F, F2B)                            \
+  RECOMP_DEF_FLT2(fsub, -, SFX, FTY, UTY, B2F, F2B)                            \
+  RECOMP_DEF_FLT2(fmul, *, SFX, FTY, UTY, B2F, F2B)                            \
+  RECOMP_DEF_FLT2(fdiv, /, SFX, FTY, UTY, B2F, F2B)                            \
+  static inline uint8_t recomp_feq_##SFX(UTY a, UTY b) { return (uint8_t)(B2F(a) == B2F(b)); } \
+  static inline uint8_t recomp_fne_##SFX(UTY a, UTY b) { return (uint8_t)(B2F(a) != B2F(b)); } \
+  static inline uint8_t recomp_flt_##SFX(UTY a, UTY b) { return (uint8_t)(B2F(a) < B2F(b)); }  \
+  static inline uint8_t recomp_fle_##SFX(UTY a, UTY b) { return (uint8_t)(B2F(a) <= B2F(b)); } \
+  static inline UTY recomp_fneg_##SFX(UTY a) { return a ^ (SIGN); }            \
+  static inline UTY recomp_fabsv_##SFX(UTY a) { return a & ~(SIGN); }          \
+  static inline uint8_t recomp_fnan_##SFX(UTY a) { FTY v = B2F(a); return (uint8_t)(v != v); }
+
+RECOMP_DEF_FLT(f32, float, uint32_t, recomp_bits2f32, recomp_f322bits, 0x80000000u)
+RECOMP_DEF_FLT(f64, double, uint64_t, recomp_bits2f64, recomp_f642bits, 0x8000000000000000ull)
+#else
 #define RECOMP_DEF_FLT(SFX, FTY, UTY, B2F, F2B)                                \
   static inline UTY recomp_fadd_##SFX(UTY a, UTY b) { return F2B(B2F(a) + B2F(b)); } \
   static inline UTY recomp_fsub_##SFX(UTY a, UTY b) { return F2B(B2F(a) - B2F(b)); } \
@@ -382,6 +425,7 @@ static inline uint64_t recomp_f642bits(double d) { uint64_t b; memcpy(&b, &d, 8)
 
 RECOMP_DEF_FLT(f32, float, uint32_t, recomp_bits2f32, recomp_f322bits)
 RECOMP_DEF_FLT(f64, double, uint64_t, recomp_bits2f64, recomp_f642bits)
+#endif
 
 /* Both take and return the operand's BIT PATTERN, like every other f32/f64
  * helper: the lifter emits recomp_wr64(dst, recomp_fsqrt_f64(recomp_rd64(src))).
@@ -390,6 +434,25 @@ RECOMP_DEF_FLT(f64, double, uint64_t, recomp_bits2f64, recomp_f642bits)
  * wrapper (0x00435a50) answered 0 for every vector length, every door within
  * 25 px "touched", and positions went inf/NaN (the start-room ping-pong and
  * the CellSpace grind). */
+#ifdef ISAAC_NATIVE
+static inline uint32_t recomp_fsqrt_f32(uint32_t a) {
+  float x = recomp_bits2f32(a), r = __builtin_sqrtf(x);
+  if (RECOMP_IS_NAN(r)) r = recomp_nan_f32(x, x);
+  return recomp_f322bits(r);
+}
+static inline uint64_t recomp_fsqrt_f64(uint64_t a) {
+  double x = recomp_bits2f64(a), r = __builtin_sqrt(x);
+  if (RECOMP_IS_NAN(r)) r = recomp_nan_f64(x, x);
+  return recomp_f642bits(r);
+}
+static inline uint32_t recomp_fceil_f32(uint32_t a) { return recomp_f322bits(__builtin_ceilf(recomp_bits2f32(a))); }
+static inline uint64_t recomp_fceil_f64(uint64_t a) { return recomp_f642bits(__builtin_ceil(recomp_bits2f64(a))); }
+static inline uint32_t recomp_ffloor_f32(uint32_t a) { return recomp_f322bits(__builtin_floorf(recomp_bits2f32(a))); }
+static inline uint64_t recomp_ffloor_f64(uint64_t a) { return recomp_f642bits(__builtin_floor(recomp_bits2f64(a))); }
+/* round to nearest even, the only mode the game runs (MXCSR 0x1f80, x87 0x27f) */
+static inline uint32_t recomp_fround_f32(uint32_t a) { return recomp_f322bits(__builtin_roundevenf(recomp_bits2f32(a))); }
+static inline uint64_t recomp_fround_f64(uint64_t a) { return recomp_f642bits(__builtin_roundeven(recomp_bits2f64(a))); }
+#else
 uint64_t recomp_fsqrt_f64(uint64_t);       /* provided by recomp_rt.c */
 uint32_t recomp_fsqrt_f32(uint32_t);
 uint32_t recomp_fceil_f32(uint32_t);
@@ -398,6 +461,7 @@ uint32_t recomp_ffloor_f32(uint32_t);
 uint64_t recomp_ffloor_f64(uint64_t);
 uint32_t recomp_fround_f32(uint32_t);
 uint64_t recomp_fround_f64(uint64_t);
+#endif
 
 /* x87 80-bit is modelled as a double stored in the low 8 bytes, the same
  * precision tradeoff remill makes (`typedef double native_float80_t`).
@@ -415,6 +479,37 @@ static inline uint32_t recomp_f64_to_f32(double d) {
 static inline uint64_t recomp_f64_to_f64(double d) {
   return recomp_f642bits(d);
 }
+
+/* x87 arithmetic on the double model, for lift.py's 80-bit lowerings. The web
+ * build keeps plain C; natively NaN and out-of-range results follow the x87. */
+#ifdef ISAAC_NATIVE
+#define RECOMP_DEF_X87(OP, SYM)                                                \
+  static inline double recomp_x87_##OP(double a, double b) {                   \
+    double r = a SYM b;                                                        \
+    return RECOMP_IS_NAN(r) ? recomp_nan_x87(a, b) : r;                        \
+  }
+RECOMP_DEF_X87(add, +)
+RECOMP_DEF_X87(sub, -)
+RECOMP_DEF_X87(mul, *)
+RECOMP_DEF_X87(div, /)
+static inline double recomp_x87_sqrt(double a) {
+  double r = __builtin_sqrt(a);
+  return RECOMP_IS_NAN(r) ? recomp_nan_x87(a, a) : r;
+}
+static inline double recomp_x87_round(double a) { return __builtin_roundeven(a); }
+/* FLD m64: a signalling NaN is quieted on load */
+static inline double recomp_x87_load(double a) {
+  return RECOMP_IS_NAN(a) ? recomp_nan_x87(a, a) : a;
+}
+#else
+#define recomp_x87_add(a, b) ((a) + (b))
+#define recomp_x87_sub(a, b) ((a) - (b))
+#define recomp_x87_mul(a, b) ((a) * (b))
+#define recomp_x87_div(a, b) ((a) / (b))
+#define recomp_x87_sqrt(a) sqrt(a)
+#define recomp_x87_round(a) nearbyint(a)
+#define recomp_x87_load(a) (a)
+#endif
 
 static inline uint32_t recomp_float2float_f32_f64(uint64_t a) {
   return recomp_f322bits((float)recomp_bits2f64(a));
@@ -434,6 +529,26 @@ static inline uint32_t recomp_int2float_f32_64(uint64_t a) {
 static inline uint64_t recomp_int2float_f64_64(uint64_t a) {
   return recomp_f642bits((double)(int64_t)a);
 }
+#ifdef ISAAC_NATIVE
+/* CVTTSS2SI and friends return the integer indefinite (the most negative
+ * value) for NaN and for anything out of range, where fcvtzs saturates. One
+ * compare covers both: NaN fails it, and the lower limit itself truncates to
+ * the indefinite anyway. */
+#define RECOMP_DEF_TRUNC(NAME, IN, UTY, STY, LIM, ABS, IND)                    \
+  static inline UTY NAME(IN v) { return ABS(v) < LIM ? (UTY)(STY)v : (IND); }
+RECOMP_DEF_TRUNC(recomp_trunc32_f, float, uint32_t, int32_t, 0x1p31f, __builtin_fabsf, 0x80000000u)
+RECOMP_DEF_TRUNC(recomp_trunc64_f, float, uint64_t, int64_t, 0x1p63f, __builtin_fabsf, 0x8000000000000000ull)
+RECOMP_DEF_TRUNC(recomp_x87_trunc16, double, uint16_t, int32_t, 0x1p15, __builtin_fabs, 0x8000u)
+RECOMP_DEF_TRUNC(recomp_x87_trunc32, double, uint32_t, int32_t, 0x1p31, __builtin_fabs, 0x80000000u)
+RECOMP_DEF_TRUNC(recomp_x87_trunc64, double, uint64_t, int64_t, 0x1p63, __builtin_fabs, 0x8000000000000000ull)
+static inline uint32_t recomp_trunc_f32_32(uint32_t a) { return recomp_trunc32_f(recomp_bits2f32(a)); }
+static inline uint64_t recomp_trunc_f32_64(uint32_t a) { return recomp_trunc64_f(recomp_bits2f32(a)); }
+static inline uint32_t recomp_trunc_f64_32(uint64_t a) { return recomp_x87_trunc32(recomp_bits2f64(a)); }
+static inline uint64_t recomp_trunc_f64_64(uint64_t a) { return recomp_x87_trunc64(recomp_bits2f64(a)); }
+#else
+#define recomp_x87_trunc16(a) ((uint16_t)(int16_t)(a))
+#define recomp_x87_trunc32(a) ((uint32_t)(int32_t)(a))
+#define recomp_x87_trunc64(a) ((uint64_t)(int64_t)(a))
 static inline uint32_t recomp_trunc_f32_32(uint32_t a) {
   return (uint32_t)(int32_t)recomp_bits2f32(a);
 }
@@ -446,6 +561,7 @@ static inline uint32_t recomp_trunc_f64_32(uint64_t a) {
 static inline uint64_t recomp_trunc_f64_64(uint64_t a) {
   return (uint64_t)(int64_t)recomp_bits2f64(a);
 }
+#endif
 
 /* ---- boundary hooks (hand-written / generated stubs) -------------- */
 

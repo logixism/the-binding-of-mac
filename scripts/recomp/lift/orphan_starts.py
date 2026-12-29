@@ -87,7 +87,9 @@ def known_starts_and_extents(con):
 
 
 def census():
-    db = glob.glob(os.path.join(ROOT, "output/decomp/*/index/pe-index.sqlite"))
+    sys.path.insert(0, ROOT)
+    from scripts.decomp.tools.pe import PEImage, index_db_path
+    db = glob.glob(str(index_db_path(PEImage())))
     if not db:
         sys.exit("no PE index: python scripts/decomp/tools/build-pe-index.py")
     con = sqlite3.connect(db[0])

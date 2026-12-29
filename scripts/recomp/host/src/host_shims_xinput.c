@@ -56,6 +56,12 @@ EM_JS(void, isaac_xinput_rumble_js, (int slot, int left, int right), {
     var f = Module.isaacPadRumble;
     if (typeof f === "function") { try { f(slot, left, right); } catch (e) { /* rumble is decoration */ } }
 });
+#elif defined(ISAAC_NATIVE)
+#include "mac_display.h"                  /* mac_gamepad.m */
+static int isaac_xinput_state_js(int slot, uint8_t *out) { return isaac_mac_pad_state(slot, out); }
+static void isaac_xinput_rumble_js(int slot, int left, int right) {
+    isaac_mac_pad_rumble(slot, (uint32_t)left, (uint32_t)right);
+}
 #else
 static int isaac_xinput_state_js(int slot, uint8_t *out) { (void)slot; (void)out; return 0; }
 static void isaac_xinput_rumble_js(int slot, int left, int right) { (void)slot; (void)left; (void)right; }
@@ -113,6 +119,7 @@ void imp_xinput1_4__XInputSetState(CpuState *restrict cpu) {
     cpu->EAX = XI_OK;
 }
 
+#ifndef ISAAC_NATIVE   /* v1.9.7.17 addresses; the native game has its own online play */
 /* ---- Release 37: Native Real-Player Co-op Auto-Spawn (Issue #28) ---------
  * Binary-verified sequence from Repentance's `addplayer` handler
  * (0x0069205e..0x006920f5):
@@ -462,3 +469,4 @@ void isaac_coop_drain_spawns(CpuState *restrict cpu) {
     g_coop_spawn_any = (g_coop_start_pending | g_coop_dismiss_ticks | g_coop_spawn_pending[1] | g_coop_spawn_pending[2] | g_coop_spawn_pending[3]) ? 1 : 0;
     in_drain = 0;
 }
+#endif

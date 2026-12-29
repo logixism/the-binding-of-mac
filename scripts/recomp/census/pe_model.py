@@ -8,6 +8,7 @@ VA -> file offset ALWAYS goes through the real section table. A .text-only
 formula is off by 0xE00 for .rdata in this image.
 """
 
+import os
 import struct
 import sys
 from pathlib import Path
@@ -158,7 +159,7 @@ class PE:
 
 def default_target(repo_root=None):
     root = Path(repo_root) if repo_root else Path(__file__).resolve().parents[3]
-    return root / "tools" / "isaac-ng.unpacked.exe"
+    return Path(os.environ.get("ISAAC_EXE") or root / "tools" / "isaac-ng.unpacked.exe")
 
 
 if __name__ == "__main__":

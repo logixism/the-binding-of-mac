@@ -277,6 +277,7 @@ void imp_vcruntime140____CxxFrameHandler3(CpuState *restrict cpu) {
  * offset by the identity model), so the host sscanf can write through them
  * unchanged. The callsite count is 1 (0x00837079, the GL version parse
  * "%d.%d.%d"), but the dispatch below is general for 0..8 conversions. */
+#ifndef ISAAC_NATIVE   /* mac_crt.c: guest pointers are not host pointers there */
 void imp_api_ms_win_crt_stdio____stdio_common_vsscanf(CpuState *restrict cpu) {
     (void)isaac_arg(cpu, 0);        /* options qw, low  -- legacy flags */
     (void)isaac_arg(cpu, 1);        /* options qw, high */
@@ -361,6 +362,7 @@ void imp_api_ms_win_crt_stdio____stdio_common_vsscanf(CpuState *restrict cpu) {
 #pragma GCC diagnostic pop
 #undef ARG
 }
+#endif
 
 void imp_vcruntime140___CxxThrowException(CpuState *restrict cpu) {
     /* Round 95: a throw the image catches itself (a Lua error's

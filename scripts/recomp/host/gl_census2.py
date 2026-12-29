@@ -18,7 +18,7 @@ A STORE is never the game calling GL. Functions are additionally attributed to
 libepoxy via the census component map, so epoxy's own dispatch code is excluded
 regardless of instruction form.
 
-Run:  python scripts/recomp/host/gl_census2.py
+Run:  python scripts/recomp/host/gl_census2.py [--exe PATH]     (see gl_census.py)
 """
 
 import bisect
@@ -30,7 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pe import PE, OUT_DIR, CENSUS_DIR, hexva  # noqa: E402
-from gl_census import read_exports  # noqa: E402
+from gl_census import open_exe, read_exports  # noqa: E402
 
 import capstone
 from capstone import Cs, CS_ARCH_X86, CS_MODE_32
@@ -38,7 +38,7 @@ from capstone.x86 import X86_OP_MEM, X86_OP_IMM, X86_REG_INVALID
 
 
 def main():
-    pe = PE()
+    pe = open_exe()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     meta, exports = read_exports(pe)
 

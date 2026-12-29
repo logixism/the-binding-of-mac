@@ -66,6 +66,7 @@ static int verify_image(void) {
      * table and cascade into 1,429 bogus downstream failures, so this is the
      * single most valuable assertion in the boot path: if it fires, the
      * runtime and the guest are sharing a blast radius. */
+#ifndef ISAAC_NATIVE   /* natively host memory is outside the guest's 4 GiB altogether */
     static const char probe = 0;
     uint32_t host_va = isaac_va(&probe);
     if (host_va < ISAAC_HOST_BASE_VA) {
@@ -80,6 +81,7 @@ static int verify_image(void) {
         isaac_log("[isaac][boot] host static data at 0x%08x, %u MiB above the "
                   "guest limit 0x%08x", host_va,
                   (host_va - ISAAC_GUEST_LIMIT_VA) >> 20, ISAAC_GUEST_LIMIT_VA);
+#endif
 
     /* Every fixed guest-side region must actually be on the guest side. */
     struct { const char *name; uint32_t lo, hi; } gr[] = {
@@ -196,7 +198,11 @@ int isaac_boot_bind_iat(void) {
 #define TEB_TID            0x24
 #define TEB_TLS_POINTER    0x2C
 /* .tls raw-data template: 17 bytes at 0x00bb3318 (zero-fill, see boot log). */
+#ifdef ISAAC_NATIVE
+#define ISAAC_TLS_TEMPLATE_VA  0x00be13a0u
+#else
 #define ISAAC_TLS_TEMPLATE_VA  0x00bb3318u
+#endif
 #define ISAAC_TLS_TEMPLATE_SIZE 17u
 #define TEB_PEB            0x30
 #define TEB_LAST_ERROR     0x34
@@ -238,6 +244,17 @@ void isaac_boot_install_teb(void) {
                   ISAAC_TEB_VA, ISAAC_PEB_VA);
 }
 
+/* A thread's registers as Windows starts it: clear, but for the two float
+ * control words, which code reads back (x87 at 53-bit precision, all
+ * exceptions masked, round to nearest). */
+static void boot_cpu(CpuState *cpu) {
+    memset(cpu, 0, sizeof *cpu);
+#ifdef ISAAC_NATIVE
+    cpu->FPUControlWord = 0x027f;
+    cpu->MXCSR = 0x1f80;
+#endif
+}
+
 /* ------------------------------------------------------------------ 5 ----- */
 
 int isaac_boot_run_tls(void) {
@@ -257,7 +274,7 @@ int isaac_boot_run_tls(void) {
                       "image; refusing to call it.", n, cb);
             return 0;
         }
-        memset(&cpu, 0, sizeof cpu);
+        boot_cpu(&cpu);
         cpu.FS_OFFSET = ISAAC_TEB_VA;
         cpu.ESP = ISAAC_STACK_TOP_VA - 0x1000;
         /* PIMAGE_TLS_CALLBACK(PVOID DllHandle, DWORD Reason, PVOID Reserved),
@@ -294,7 +311,7 @@ static int run_initterm(uint32_t start_va, uint32_t end_va, const char *label,
                       "outside the image; aborting.", label, p, fn);
             return 0;
         }
-        memset(&cpu, 0, sizeof cpu);
+        boot_cpu(&cpu);
         cpu.FS_OFFSET = ISAAC_TEB_VA;
         cpu.ESP = ISAAC_STACK_TOP_VA - 0x2000;
         cpu.ESP -= 4; isaac_w32(cpu.ESP, 0);     /* return address */
@@ -339,13 +356,14 @@ int isaac_boot_call_main(int argc, char **argv) {
                              * a --luadebug style scan; a null argv is safe and
                              * the shim for __p___argv reports if it is read. */
     (void)argv;
-    memset(&cpu, 0, sizeof cpu);
+    boot_cpu(&cpu);
     cpu.FS_OFFSET = ISAAC_TEB_VA;
     cpu.ESP = ISAAC_STACK_TOP_VA - 0x4000;
     cpu.ESP -= 4; isaac_w32(cpu.ESP, 0);          /* envp  */
     cpu.ESP -= 4; isaac_w32(cpu.ESP, argv_va);    /* argv  */
     cpu.ESP -= 4; isaac_w32(cpu.ESP, (uint32_t)argc);
     cpu.ESP -= 4; isaac_w32(cpu.ESP, 0);          /* return address */
+#ifndef ISAAC_NATIVE
     {
         const char *b = getenv("ISAAC_BENCH_DISPATCH");
         if (b && *b) {
@@ -378,6 +396,7 @@ int isaac_boot_call_main(int argc, char **argv) {
                       n, (t1 - t0) * 1000.0 / n, (t2 - t1) * 1000.0 / n);
         }
     }
+#endif
     isaac_log("[isaac][boot] entering main() at 0x%08x", ISAAC_MAIN_VA);
     isaac_guest_call(ISAAC_MAIN_VA, &cpu);
     isaac_log("[isaac][boot] main() returned %d", (int)cpu.EAX);

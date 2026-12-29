@@ -113,12 +113,14 @@ void imp_api_ms_win_crt_runtime__perror(CpuState *restrict cpu) {
  * vsprintf_s with the extra `count` argument (args: opt=0,1 buf=2 n=3
  * count=4 fmt=5 locale=6 ap=7). */
 int guest_vsnprintf(uint32_t buf, uint32_t n, uint32_t fmt, uint32_t ap, uint32_t caller);
+#ifndef ISAAC_NATIVE
 void imp_api_ms_win_crt_stdio____stdio_common_vsnprintf_s(CpuState *restrict cpu) {
     uint32_t buf = isaac_arg(cpu, 2), n = isaac_arg(cpu, 3), count = isaac_arg(cpu, 4);
     uint32_t fmt = isaac_arg(cpu, 5), ap = isaac_arg(cpu, 7);
     uint32_t lim = (count == 0xFFFFFFFFu || count + 1u > n) ? n : count + 1u;
     cpu->EAX = (uint32_t)guest_vsnprintf(buf, lim, fmt, ap, isaac_retaddr(cpu));
 }
+#endif
 
 /* -------------------------------------------------------- CRT: files ----- */
 /* int _access(const char *path, int mode): 0 if the RAM-FS has it. */
@@ -334,9 +336,14 @@ void imp_kernel32__K32GetProcessImageFileNameA(CpuState *restrict cpu) {
 void imp_kernel32__K32GetModuleInformation(CpuState *restrict cpu) {
     uint32_t mi = isaac_arg(cpu, 2), cb = isaac_arg(cpu, 3);
     if (isaac_is_guest_va(mi + 11u) && cb >= 12u) {
-        isaac_w32(mi, 0x00400000u);               /* lpBaseOfDll */
+        isaac_w32(mi, ISAAC_IMAGE_BASE);               /* lpBaseOfDll */
+#ifdef ISAAC_NATIVE
+        isaac_w32(mi + 4u, ISAAC_IMAGE_SIZE);
+        isaac_w32(mi + 8u, ISAAC_ENTRY_VA);
+#else
         isaac_w32(mi + 4u, 0x00c80000u);          /* SizeOfImage (the placed image span) */
         isaac_w32(mi + 8u, 0x00931050u);          /* EntryPoint */
+#endif
     }
     cpu->EAX = 1;
 }

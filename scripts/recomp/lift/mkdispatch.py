@@ -108,8 +108,17 @@ def main():
                     help="VA:LEN region of the image to embed (repeatable)")
     ap.add_argument("--section", action="append", default=[],
                     help="whole section to embed, e.g. .rdata")
+    ap.add_argument("--text", default=None, metavar="LO:HI",
+                    help="guest code range the index covers (default: the web "
+                         "target's .text)")
+    ap.add_argument("--no-hand-written", action="store_true",
+                    help="ignore host/src/missing_fns.c, which is bound to the "
+                         "web target's addresses")
     args = ap.parse_args()
     d = args.dir
+    global TEXT_LO, TEXT_HI
+    if args.text:
+        TEXT_LO, TEXT_HI = (int(v, 0) for v in args.text.split(":"))
 
     # Strong implementations of callees the lifter could not decode
     # (scripts/recomp/host/src/missing_fns.c) must also resolve through the
@@ -120,7 +129,7 @@ def main():
     mf = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                       "..", "host", "src", "missing_fns.c")
     hand_written = set()
-    if os.path.exists(mf):
+    if os.path.exists(mf) and not args.no_hand_written:
         with open(mf, encoding="utf8") as fh:
             hand_written = {(name, va) for name, va in RE_DEFINITION.findall(fh.read())
                             if name == "sub_" + va}
@@ -602,6 +611,10 @@ int isaac_dispatch_return(uint32_t va, CpuState *restrict cpu) {
 }
 
 #include <setjmp.h>
+#ifdef __APPLE__   /* the plain pair saves the signal mask: two syscalls a call */
+#define setjmp _setjmp
+#define longjmp _longjmp
+#endif
 static jmp_buf g_guest_jmp;
 
 /* Called by imp_vcruntime140__longjmp after restoring the guest registers

@@ -37,6 +37,49 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#ifdef ISAAC_NATIVE
+/* The native build plays through a real OpenAL (macos/src/mac_audio.c), which
+ * owns the imp_openal32__ names. This file is its silent model there: for
+ * ISAAC_HEADLESS_AUDIO=1, and for a machine with no output device. */
+#define imp_openal32__alcOpenDevice isaac_silent_alcOpenDevice
+#define imp_openal32__alcCreateContext isaac_silent_alcCreateContext
+#define imp_openal32__alcMakeContextCurrent isaac_silent_alcMakeContextCurrent
+#define imp_openal32__alcProcessContext isaac_silent_alcProcessContext
+#define imp_openal32__alcDestroyContext isaac_silent_alcDestroyContext
+#define imp_openal32__alcCloseDevice isaac_silent_alcCloseDevice
+#define imp_openal32__alcGetString isaac_silent_alcGetString
+#define imp_openal32__alcIsExtensionPresent isaac_silent_alcIsExtensionPresent
+#define imp_openal32__alcGetProcAddress isaac_silent_alcGetProcAddress
+#define imp_openal32__alGetError isaac_silent_alGetError
+#define imp_openal32__alGetString isaac_silent_alGetString
+#define imp_openal32__alGenSources isaac_silent_alGenSources
+#define imp_openal32__alDeleteSources isaac_silent_alDeleteSources
+#define imp_openal32__alGenBuffers isaac_silent_alGenBuffers
+#define imp_openal32__alDeleteBuffers isaac_silent_alDeleteBuffers
+#define imp_openal32__alSourcei isaac_silent_alSourcei
+#define imp_openal32__alSourcef isaac_silent_alSourcef
+#define imp_openal32__alSource3f isaac_silent_alSource3f
+#define imp_openal32__alSourcePlay isaac_silent_alSourcePlay
+#define imp_openal32__alSourceStop isaac_silent_alSourceStop
+#define imp_openal32__alSourcePause isaac_silent_alSourcePause
+#define imp_openal32__alSourceQueueBuffers isaac_silent_alSourceQueueBuffers
+#define imp_openal32__alSourceUnqueueBuffers isaac_silent_alSourceUnqueueBuffers
+#define imp_openal32__alGetSourcei isaac_silent_alGetSourcei
+#define imp_openal32__alGetSourcef isaac_silent_alGetSourcef
+#define imp_openal32__alBufferData isaac_silent_alBufferData
+#define imp_openal32__alListener3f isaac_silent_alListener3f
+#define imp_openal32__alListenerfv isaac_silent_alListenerfv
+#define imp_openal32__alcEventCallbackSOFT isaac_silent_alcEventCallbackSOFT
+#define imp_openal32__alcEventControlSOFT isaac_silent_alcEventControlSOFT
+#define imp_openal32__alcDevicePauseSOFT isaac_silent_alcDevicePauseSOFT
+#define imp_openal32__alcDeviceResumeSOFT isaac_silent_alcDeviceResumeSOFT
+#define imp_openal32__alcReopenDeviceSOFT isaac_silent_alcReopenDeviceSOFT
+/* guest address 0 is readable on the web and unmapped here */
+#define isaac_is_guest_va(va) ((va) && isaac_is_guest_va(va))
+#define isaac_al_census isaac_silent_census
+#define isaac_al_send_device_event isaac_silent_send_device_event
+#endif
+
 /* Guest-visible scratch for the AL string answers. 0x0e006000 holds the GL
  * version string; module tokens start at 0x0e010000. 0x0e006100..0x0e006180
  * sits between, below ISAAC_GUEST_LIMIT_VA, written by the host only. */

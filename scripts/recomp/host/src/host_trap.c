@@ -81,7 +81,7 @@ void isaac_dump_va_ring(void) {
     for (uint32_t a = esp & ~3u; a + 4u <= ISAAC_STACK_TOP_VA && a >= ISAAC_STACK_TOP_VA - 0x110000u; a += 4u) {
         if (!isaac_is_guest_va(a)) break;
         uint32_t v = isaac_r32(a);
-        if (v < 0x00401000u || v >= 0x00b10000u) continue;
+        if (v < ISAAC_TEXT_VA || v >= ISAAC_RDATA_VA) continue;
         /* a return address: the dword before it must look like a call
          * (E8 rel32, or FF /2 forms); check the E8 case only */
         uint8_t op = isaac_is_guest_va(v - 5u) ? *(const uint8_t *)isaac_g(v - 5u) : 0;
@@ -133,7 +133,7 @@ void isaac_dump_trap_context(const CpuState *cpu, const char *tag) {
 __attribute__((weak)) void isaac_module_report(void) {}
 __attribute__((weak)) void isaac_heap_report(void) {}
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) || defined(ISAAC_NATIVE)
 #include <emscripten.h>
 #endif
 
@@ -366,7 +366,9 @@ void isaac_stub_report(void) {
     { extern void recomp_profile_report(void); recomp_profile_report(); }
     { extern void isaac_gl_census_report(void); isaac_gl_census_report(); }
     { extern void isaac_dispatch_report(void); isaac_dispatch_report(); }
+#ifndef ISAAC_NATIVE
     { extern void isaac_fastpath_report(void); isaac_fastpath_report(); }
+#endif
     { extern void isaac_audio_report(void); isaac_audio_report(); }
     { extern void isaac_threads_report(void); isaac_threads_report(); }
 #ifdef ISAAC_WEB
@@ -394,9 +396,36 @@ void isaac_stub_report(void) {
 
 /* --------------------------------------------------------- dispatch ------ */
 
+#ifdef ISAAC_NATIVE
+/* Host functions the guest reaches through a pointer it was handed (interface
+ * vtables, a DLL's private imports) rather than through the import table. */
+static isaac_import g_ntoken[ISAAC_NTOKEN_MAX];
+static unsigned g_ntoken_n;
+uint32_t isaac_native_token(const char *name, isaac_shim_fn fn, uint16_t arg_bytes) {
+    for (unsigned i = 0; i < g_ntoken_n; ++i)
+        if (!strcmp(g_ntoken[i].symbol, name)) return g_ntoken[i].shim_va;
+    if (g_ntoken_n >= ISAAC_NTOKEN_MAX) {
+        isaac_log("[isaac] no native token left for %s", name);
+        isaac_shutdown("native token table full");
+    }
+    isaac_import *t = &g_ntoken[g_ntoken_n];
+    *t = (isaac_import){ .dll = "native", .symbol = strdup(name), .arg_bytes = arg_bytes,
+                         .shim_va = ISAAC_NTOKEN_BASE + g_ntoken_n * ISAAC_SHIM_STRIDE,
+                         .is_stdcall = arg_bytes != 0, .verdict = ISAAC_V_REAL, .fn = fn };
+    ++g_ntoken_n;
+    return t->shim_va;
+}
+#endif
+
 isaac_import *isaac_resolve_shim(uint32_t target) {
     if (target < ISAAC_SHIM_BASE)
         return NULL;
+#ifdef ISAAC_NATIVE
+    if (target >= ISAAC_NTOKEN_BASE) {
+        uint32_t t = (target - ISAAC_NTOKEN_BASE) / ISAAC_SHIM_STRIDE;
+        return t < g_ntoken_n && g_ntoken[t].shim_va == target ? &g_ntoken[t] : NULL;
+    }
+#endif
     uint32_t idx = (target - ISAAC_SHIM_BASE) / ISAAC_SHIM_STRIDE;
     if (idx >= isaac_import_count)
         return NULL;
@@ -450,8 +479,12 @@ int isaac_indirect_call(uint32_t target, CpuState *restrict cpu) {
      * PeekMessageA lines per frame, thousands per run. ISAAC_DSP_TRACE=1. */
     static int dsp_on = -1;
     if (dsp_on < 0) { const char *e = getenv("ISAAC_DSP_TRACE"); dsp_on = (e && *e && *e != '0') ? 1 : 0; }
+#ifdef ISAAC_NATIVE
+    int dbg = dsp_on;                      /* every shim call */
+#else
     int dbg = dsp_on && ((ret >= 0x00a6c000u && ret <= 0x00a6fac0u) ||
                          (imp->dll[0]=='d' && imp->symbol[0]=='D'));
+#endif
     if (dbg) {
         fprintf(stderr, "[dsp] ENTER %s!%s eax=%08x ebx=%08x ecx=%08x edx=%08x "
                         "esi=%08x edi=%08x esp=%08x ret=%08x\n",
@@ -548,6 +581,9 @@ static inline int shim_fast_dispatch(uint32_t target, CpuState *restrict s) {
                 }
             }
         }
+#ifdef ISAAC_NATIVE
+        if (target >= ISAAC_NTOKEN_BASE) return isaac_indirect_call(target, s);
+#endif
         return 0;
     }
     if (g_shim_diag < 0) {
@@ -711,6 +747,7 @@ void recomp_run_pending(CpuState *restrict s) {
     }
 }
 
+#ifndef ISAAC_NATIVE   /* the fast paths it serves are web-only */
 /* Slow-path byte refill bridge for native C stb_vorbis fastpaths: invokes
  * lifted get8_packet_raw (0x00aa1b10) only when an ArchivedFile 1024-byte
  * window or Ogg page boundary needs refilling. */
@@ -727,3 +764,4 @@ int isaac_vorbis_guest_get8(isaac_cpu *s, uint32_t f_va) {
     s->ESP = saved_esp; s->EIP = saved_eip;
     return r;
 }
+#endif /* !ISAAC_NATIVE */

@@ -30,6 +30,9 @@
 extern "C" {
 #endif
 
+#ifdef ISAAC_NATIVE
+#include "isaac_native.h"
+#else
 /* ---------------------------------------------------------------- layout -- */
 
 #define ISAAC_IMAGE_BASE   0x00400000u
@@ -147,6 +150,8 @@ extern "C" {
 #define ISAAC_GUARD_SIZE      0x00100000u
 #define ISAAC_HOST_BASE_VA    0x07000000u       /* -sGLOBAL_BASE=117440512     */
 
+#endif /* !ISAAC_NATIVE */
+
 /* Round 101: the guest heap's overflow segments (host_shims_heap.c). When the
  * arena below the limit is full, the allocator takes a segment from the host's
  * own, growable heap and hands the guest blocks out of it -- above the guard,
@@ -187,6 +192,9 @@ static inline const uint32_t *isaac_overflow_region(uint32_t va) {
 /* True if `va` is somewhere the guest is allowed to touch. Host code uses this
  * to reject a guest-supplied pointer before dereferencing it. */
 static inline int isaac_is_guest_va(uint32_t va) {
+#ifdef ISAAC_NATIVE      /* nothing is mapped below the image, address 0 included */
+    return va - ISAAC_IMAGE_BASE < ISAAC_GUEST_LIMIT_VA - ISAAC_IMAGE_BASE;
+#endif
     if (va < ISAAC_GUEST_LIMIT_VA) return 1;
     return isaac_overflow_region(va) != NULL;
 }
@@ -195,6 +203,9 @@ static inline int isaac_is_guest_va(uint32_t va) {
  * ([0, ISAAC_GUEST_LIMIT_VA) or one overflow segment g_isaac_ovf[i]), or 0
  * when `va` is not guest memory. */
 static inline uint32_t isaac_guest_region_end(uint32_t va) {
+#ifdef ISAAC_NATIVE
+    return isaac_is_guest_va(va) ? ISAAC_GUEST_LIMIT_VA : 0u;
+#endif
     if (va < ISAAC_GUEST_LIMIT_VA) return ISAAC_GUEST_LIMIT_VA;
     const uint32_t *seg = isaac_overflow_region(va);
     return seg ? seg[0] + seg[1] : 0u;
@@ -214,7 +225,11 @@ static inline int isaac_is_guest_range(uint32_t va, uint32_t len) {
 /* Identity addressing makes these casts, not conversions. They exist so that
  * intent is greppable and so a future non-identity mode has one place to change. */
 
+#ifdef ISAAC_NATIVE
+static inline void *isaac_g(uint32_t va) { return (void *)(uintptr_t)(ISAAC_MEM_BASE | va); }
+#else
 static inline void *isaac_g(uint32_t va) { return (void *)(uintptr_t)va; }
+#endif
 static inline uint32_t isaac_va(const void *p) { return (uint32_t)(uintptr_t)p; }
 
 static inline uint32_t isaac_r32(uint32_t va) { return *(const uint32_t *)isaac_g(va); }
@@ -405,6 +420,18 @@ extern void isaac_guest_call(uint32_t va, isaac_cpu *cpu);
  *
  * Returns the shim for a token, or NULL if `target` is an ordinary guest VA. */
 isaac_import *isaac_resolve_shim(uint32_t target);
+
+#ifdef ISAAC_NATIVE
+/* A guest-callable address for a host function that is not an import: vtable
+ * slots of Steam interfaces, and so on. arg_bytes is what the callee pops
+ * (thiscall/stdcall; 0 for cdecl). The same name returns the same token. */
+uint32_t isaac_native_token(const char *name, isaac_shim_fn fn, uint16_t arg_bytes);
+/* Call guest code from inside a shim: pushes args[nargs-1]..args[0] and a 0
+ * return address on a scratch part of cpu's stack, sets ECX, returns EAX. The
+ * caller's registers are untouched. Main thread only. */
+uint32_t isaac_guest_callv(const isaac_cpu *cpu, uint32_t fn, uint32_t ecx,
+                           unsigned nargs, const uint32_t *args);
+#endif
 
 /* Runs the shim and performs the callee's own `ret [N]`. Returns 1 if handled. */
 int isaac_indirect_call(uint32_t target, isaac_cpu *cpu);

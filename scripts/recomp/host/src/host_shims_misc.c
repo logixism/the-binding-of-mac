@@ -13,6 +13,9 @@
 
 #include "isaac_host.h"
 #include "shim_decls.h"
+#ifdef ISAAC_NATIVE
+#include "mac_platform.h"
+#endif
 
 #include <math.h>
 #include <time.h>
@@ -238,8 +241,13 @@ static uint32_t module_file_name(CpuState *cpu, int wide) {
         return 0;
     }
     char cwd[1024], path[2048];
+#ifdef ISAAC_NATIVE
+    (void)cwd;
+    snprintf(path, sizeof path, "%s", ISAAC_GUEST_EXE);
+#else
     if (!getcwd(cwd, sizeof cwd)) { cpu->EAX = 0; return 0; }
     snprintf(path, sizeof path, "%s\\isaac.exe", cwd);
+#endif
     if (!isaac_is_guest_va(lpBuffer) || !isaac_is_guest_va(lpBuffer + nSize - 1)) {
         cpu->EAX = 0;
         return 0;
@@ -267,8 +275,12 @@ void imp_kernel32__GetModuleFileNameW(CpuState *restrict cpu) { module_file_name
 
 void imp_kernel32__GetTempPathA(CpuState *restrict cpu) {
     uint32_t nSize = isaac_arg(cpu, 0), lpBuffer = isaac_arg(cpu, 1);
+#ifdef ISAAC_NATIVE
+    const char *tmp = ISAAC_GUEST_TEMP;
+#else
     const char *tmp = getenv("TMP");
     if (!tmp || !*tmp) tmp = ".";
+#endif
     size_t need = strlen(tmp) + 1;
     if (need > nSize || !isaac_is_guest_va(lpBuffer) ||
         !isaac_is_guest_va(lpBuffer + need - 1)) {
@@ -282,6 +294,18 @@ void imp_kernel32__GetTempPathA(CpuState *restrict cpu) {
 /* GlobalAlloc/Free/Lock/Unlock: the handle is the pointer (single,
  * non-moveable allocation made with the host allocator).  Raw allocation is
  * a platform primitive per the port policy; zeroing honours GMEM_ZEROINIT. */
+#ifdef ISAAC_NATIVE
+void imp_kernel32__GlobalAlloc(CpuState *restrict cpu) {
+    const uint32_t size = isaac_arg(cpu, 1) ? isaac_arg(cpu, 1) : 1u;
+    const uint32_t p = isaac_guest_alloc(size);
+    if (p && (isaac_arg(cpu, 0) & 0x40u)) memset(isaac_g(p), 0, size);
+    cpu->EAX = p;
+}
+void imp_kernel32__GlobalFree(CpuState *restrict cpu) {
+    if (isaac_arg(cpu, 0)) isaac_guest_free(isaac_arg(cpu, 0));
+    cpu->EAX = 0;
+}
+#else
 void imp_kernel32__GlobalAlloc(CpuState *restrict cpu) {
     uint32_t flags = isaac_arg(cpu, 0), size = isaac_arg(cpu, 1);
     void *p = malloc(size ? size : 1);
@@ -294,6 +318,7 @@ void imp_kernel32__GlobalFree(CpuState *restrict cpu) {
     free(p);
     cpu->EAX = 0;
 }
+#endif
 void imp_kernel32__GlobalLock(CpuState *restrict cpu) {
     cpu->EAX = isaac_arg(cpu, 0);            /* handle == pointer already */
 }
@@ -329,7 +354,11 @@ void imp_api_ms_win_crt_environment__getenv(CpuState *restrict cpu) {
     }
     const char *val = NULL;
     if (strcmp(name, "USERPROFILE") == 0) {
+#ifdef ISAAC_NATIVE
+        val = ISAAC_GUEST_PROFILE;
+#else
         val = ".";
+#endif
     } else {
         val = getenv(name);
     }
@@ -381,12 +410,16 @@ void imp_kernel32__GetEnvironmentVariableA(CpuState *restrict cpu) {
 
 void imp_kernel32__GetCurrentDirectoryA(CpuState *restrict cpu) {
     uint32_t nSize = isaac_arg(cpu, 0), lpBuffer = isaac_arg(cpu, 1);
+#ifdef ISAAC_NATIVE
+    static const char cwd[] = ISAAC_GUEST_CWD;
+#else
     char cwd[1024];
     if (!getcwd(cwd, sizeof cwd)) {
         cpu->EAX = 0;
         isaac_w32(ISAAC_TEB_VA + 0x34, 3u);         /* ERROR_PATH_NOT_FOUND */
         return;
     }
+#endif
     size_t need = strlen(cwd) + 1;
     if (need > nSize) {
         cpu->EAX = (uint32_t)need;
@@ -410,6 +443,7 @@ void imp_kernel32__GetCurrentDirectoryA(CpuState *restrict cpu) {
  * time. It does: registration is recorded, nothing is ever dispatched, and
  * SteamAPI_RunCallbacks does nothing. An offline single-player build never
  * needs a callback to fire; if one ever must, this is where it hooks in. */
+#ifndef ISAAC_NATIVE           /* natively mac_steam.cpp, over the real Steam library */
 #define MAX_STEAM_CB 64
 static struct { uint32_t obj, id; } g_steam_cb[MAX_STEAM_CB];
 static unsigned g_steam_cb_n;
@@ -446,6 +480,7 @@ void imp_steam_api__SteamAPI_RunCallbacks(CpuState *restrict cpu) {
 }
 
 unsigned isaac_steam_callback_count(void) { return g_steam_cb_n; }
+#endif
 
 /* --------------------------------------------------------------- stdio --- */
 /* int __stdio_common_vsprintf(unsigned __int64 options, char *buf, size_t n,
@@ -460,6 +495,7 @@ unsigned isaac_steam_callback_count(void) { return g_steam_cb_n; }
  * argument, so arguments are pulled from guest memory one slot at a time. Only
  * the conversions this binary is observed to use are handled; anything else is
  * reported rather than mis-formatted. */
+#ifndef ISAAC_NATIVE           /* natively mac_crt.c, over mac_printf.c */
 int guest_vsnprintf(uint32_t buf, uint32_t n, uint32_t fmt_va,
                            uint32_t ap, uint32_t caller) {
     char fmt[512];
@@ -574,17 +610,20 @@ void imp_api_ms_win_crt_stdio____stdio_common_vsprintf_s(CpuState *restrict cpu)
     uint32_t fmt = isaac_arg(cpu, 4), ap = isaac_arg(cpu, 6);
     cpu->EAX = (uint32_t)guest_vsnprintf(buf, n, fmt, ap, isaac_retaddr(cpu));
 }
+#endif
 
 /* ---------------------------------------------------------------- CRT ---- */
 /* void __setusermatherr(void (*)(struct _exception *)) -- the CRT lets an app
  * install a math error handler. Recording it is the implementation; libm here
  * never calls back into it. */
+#ifndef ISAAC_NATIVE           /* natively mac_math.c */
 static uint32_t g_matherr;
 uint32_t isaac_crt_matherr(void) { return g_matherr; }
 void imp_api_ms_win_crt_math____setusermatherr(CpuState *restrict cpu) {
     g_matherr = isaac_arg(cpu, 0);
     cpu->EAX = 0;
 }
+#endif
 
 /* int _set_new_mode(int newhandlermode) -- returns the previous mode. */
 static uint32_t g_new_mode;
@@ -594,6 +633,7 @@ void imp_api_ms_win_crt_heap___set_new_mode(CpuState *restrict cpu) {
     cpu->EAX = prev;
 }
 
+#ifndef ISAAC_NATIVE           /* natively mac_math.c */
 /* ---------------------------------------------------------------- libm --- */
 /* The _libm_sse2_*_precise family takes its argument in XMM0 and returns in
  * XMM0 -- that register convention is the whole reason these variants exist.
@@ -651,6 +691,7 @@ void imp_api_ms_win_crt_math___libm_sse2_pow_precise(CpuState *restrict cpu) {
     memcpy(&b, cpu->ZMM1, 8);
     xmm0_set(cpu, pow(a, b));
 }
+#endif
 
 /* -------------------------------------------------- backtrace ---------- */
 /* USHORT RtlCaptureStackBackTrace(ULONG FramesToSkip, ULONG FramesToCapture,

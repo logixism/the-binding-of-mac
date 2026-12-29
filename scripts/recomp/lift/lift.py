@@ -551,8 +551,10 @@ class FuncEmitter:
                          o.size, self.rd(ins[1])))
         # ---- x87 80-bit: modelled as double, as remill does ----
         elif oc == OpCode.FLOAT_FLOAT2FLOAT and o.size > 8:
-            self.emit("recomp_set80(%s, %s);"
-                      % (self.bigptr(o, True), self.f64_of(ins[0])))
+            e = self.f64_of(ins[0])
+            if ins[0].size == 8:        # FLD m64 quiets a signalling NaN
+                e = "recomp_x87_load(%s)" % e
+            self.emit("recomp_set80(%s, %s);" % (self.bigptr(o, True), e))
         elif oc == OpCode.FLOAT_FLOAT2FLOAT:
             self.wr(o, "recomp_f64_to_%s(%s)" % (ftype(o.size),
                                                  self.f64_of(ins[0])))
@@ -561,15 +563,15 @@ class FuncEmitter:
                       % (self.bigptr(o, True), STYPE[ins[0].size],
                          self.rd(ins[0])))
         elif oc == OpCode.FLOAT_TRUNC:
-            self.wr(o, "(%s)(%s)%s" % (UTYPE[o.size], STYPE[o.size],
-                                       self.f64_of(ins[0])))
+            self.wr(o, "recomp_x87_trunc%d(%s)" % (o.size * 8,
+                                                   self.f64_of(ins[0])))
         elif oc in FLOAT_BIN and o.size > 8:
-            sym = {"fadd": "+", "fsub": "-", "fmul": "*", "fdiv": "/"}.get(
-                FLOAT_BIN[oc])
+            sym = {"fadd": "add", "fsub": "sub", "fmul": "mul",
+                   "fdiv": "div"}.get(FLOAT_BIN[oc])
             if sym is None:
                 raise LiftError("wide float op %s" % oc)
-            self.emit("recomp_set80(%s, %s %s %s);"
-                      % (self.bigptr(o, True), self.f64_of(ins[0]), sym,
+            self.emit("recomp_set80(%s, recomp_x87_%s(%s, %s));"
+                      % (self.bigptr(o, True), sym, self.f64_of(ins[0]),
                          self.f64_of(ins[1])))
         elif oc in FLOAT_BIN:
             sym = {"feq": "==", "fne": "!=", "flt": "<", "fle": "<="}.get(
@@ -579,9 +581,9 @@ class FuncEmitter:
             self.wr(o, "(uint8_t)(%s %s %s)"
                     % (self.f64_of(ins[0]), sym, self.f64_of(ins[1])))
         elif oc in FLOAT_UN and o.size > 8:
-            fn = {"fneg": "-", "fabsv": "fabs", "fsqrt": "sqrt",
+            fn = {"fneg": "-", "fabsv": "fabs", "fsqrt": "recomp_x87_sqrt",
                   "fceil": "ceil", "ffloor": "floor",
-                  "fround": "nearbyint"}[FLOAT_UN[oc]]
+                  "fround": "recomp_x87_round"}[FLOAT_UN[oc]]
             e = ("-(%s)" % self.f64_of(ins[0])) if fn == "-" \
                 else "%s(%s)" % (fn, self.f64_of(ins[0]))
             self.emit("recomp_set80(%s, %s);" % (self.bigptr(o, True), e))

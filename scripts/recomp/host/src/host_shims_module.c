@@ -437,6 +437,10 @@ void imp_kernel32__WriteConsoleA(CpuState *restrict cpu) {
 }
 
 void imp_kernel32__CloseHandle(CpuState *restrict cpu) {
+#ifdef ISAAC_NATIVE
+    { extern int isaac_fs_close_handle(uint32_t handle);
+      if (isaac_fs_close_handle(isaac_arg(cpu, 0))) { cpu->EAX = 1; return; } }
+#endif
     kobject *o = obj_of(isaac_arg(cpu, 0));
     if (o) o->in_use = 0;
     cpu->EAX = 1;
@@ -498,8 +502,23 @@ void imp_kernel32__SetThreadPriority(CpuState *restrict cpu) {
  * frame, so it still runs on every one. Deterministic runs (node) keep one
  * slice per frame, because their clock is not the wall. */
 #include <setjmp.h>
-#ifdef ISAAC_WEB
+#if defined(ISAAC_WEB) || defined(ISAAC_NATIVE)
 #include <emscripten.h>
+#endif
+#ifdef __APPLE__                          /* the plain pair saves the signal mask: two syscalls a call */
+#define setjmp _setjmp
+#define longjmp _longjmp
+#endif
+/* the engine's thread trampoline, its {object, fn, arg} job wrapper, and the
+ * audio device watcher's loop */
+#ifdef ISAAC_NATIVE
+#define THR_TRAMPOLINE_VA 0x00aa8e20u
+#define THR_JOB_VA        0x00a82a20u
+#define THR_WATCHER_VA    0x00aa8da0u
+#else
+#define THR_TRAMPOLINE_VA 0x00a7f130u
+#define THR_JOB_VA        0x00a5a760u
+#define THR_WATCHER_VA    0x00a7da80u
 #endif
 #define THR_MAX 16
 static struct {
@@ -543,7 +562,9 @@ int isaac_threads_napping(double wake_ms, double now_ms) { return wake_ms > now_
 
 /* The Sleep shim reports the sliced job's sleep here before it yields. */
 void isaac_threads_sleep(uint32_t ms) {
-#ifdef ISAAC_WEB
+#if defined(ISAAC_NATIVE)
+    if (g_slicing) g_thr[g_slice_cur].wake_ms = emscripten_get_now() + (double)ms;
+#elif defined(ISAAC_WEB)
     extern int isaac_web_yield_enabled(void);
     if (g_slicing && isaac_web_yield_enabled())
         g_thr[g_slice_cur].wake_ms = emscripten_get_now() + (double)ms;
@@ -637,6 +658,7 @@ void isaac_threads_run_pending(CpuState *restrict cpu) {
  * still link cleanly, while full builds and inline test stubs override it. */
 #pragma weak imp_kernel32__Sleep
 
+#ifndef ISAAC_NATIVE
 /* One iteration of 0x00a7da80, including the guest frame at each virtual
  * call. Only the normal trailing Sleep has no guest frames left to unwind.
  * A wait or idle lock lap inside either method still jumps to the slice guard. */
@@ -680,6 +702,7 @@ static void slice_audio_watcher(CpuState *sub) {
     }
     g_tail_sleep = 0;
 }
+#endif
 
 /* One slice of job i: enter its loop function on a scratch stack under a
  * setjmp; it either yields (longjmp back here) or returns (retired). */
@@ -714,12 +737,15 @@ static void slice_job(unsigned i, CpuState *restrict cpu) {
             isaac_log("[isaac][thr] job #%u 0x%08x(0x%08x) runs as one slice per frame "
                       "(yields at Sleep / Wait / an idle lock lap)", i, g_thr[i].entry, g_thr[i].entry_arg);
         ++g_thr[i].slices;
-        if (g_thr[i].entry == 0x00a7da80u && sub.ECX && isaac_is_guest_range(sub.ECX, 5u)) {
+#ifndef ISAAC_NATIVE
+        if (g_thr[i].entry == THR_WATCHER_VA && sub.ECX && isaac_is_guest_range(sub.ECX, 5u)) {
             if (isaac_r8(sub.ECX + 4u) & 4u)
                 g_thr[i].retired = 1;
             else if (setjmp(g_slice_jmp) == 0)
                 slice_audio_watcher(&sub);
-        } else if (setjmp(g_slice_jmp) == 0) {
+        } else
+#endif
+        if (setjmp(g_slice_jmp) == 0) {
             isaac_guest_call(g_thr[i].entry, &sub);
             g_thr[i].retired = 1;
         }
@@ -760,7 +786,9 @@ void isaac_threads_slice(CpuState *restrict cpu) {
     if (!slice_mode() || g_slicing || !cpu) return;
     ++g_slice_frames;
     double now = 0.0;                         /* wake times are only set in interactive mode */
-#ifdef ISAAC_WEB
+#if defined(ISAAC_NATIVE)
+    now = emscripten_get_now();
+#elif defined(ISAAC_WEB)
     now = g_present_time >= 0.0 ? g_present_time : emscripten_get_now();
 #endif
     for (unsigned i = 0; i < g_thr_n; ++i) {
@@ -828,14 +856,14 @@ void imp_api_ms_win_crt_runtime___beginthreadex(CpuState *restrict cpu) {
     if (isaac_is_guest_va(arglist + 11u)) { fn = isaac_r32(arglist); arg = isaac_r32(arglist + 4u); }
     /* the engine wraps once more: job 0x00a5a760(block) -> block = {obj, fn, arg}
      * sets obj's running bit around fn(arg) */
-    if (fn == 0x00a5a760u && isaac_is_guest_va(arg + 11u)) { fn2 = isaac_r32(arg + 4u); arg2 = isaac_r32(arg + 8u); }
+    if (fn == THR_JOB_VA && isaac_is_guest_va(arg + 11u)) { fn2 = isaac_r32(arg + 4u); arg2 = isaac_r32(arg + 8u); }
     isaac_log("[isaac][thr] _beginthreadex(fn=0x%08x, arg=0x%08x -> job 0x%08x(0x%08x) -> 0x%08x(0x%08x)) -> handle "
               "0x%08x (adopted; %s)", start, arglist, fn, arg, fn2, arg2, h,
               slice_mode() ? "one slice per frame" :
               thr_mode() ? "runs inline at the next yield point" : "does not run: ISAAC_THREADS=0");
     /* The audio device watcher's object is also what the ALC_SOFT event is
      * delivered to (round 22): register it whether or not it is sliced. */
-    if (fn2 == 0x00a7da80u && arg2) {
+    if (fn2 == THR_WATCHER_VA && arg2) {
         extern void isaac_audio_pump_register(uint32_t this_va);
         isaac_audio_pump_register(arg2);
     }
@@ -845,7 +873,7 @@ void imp_api_ms_win_crt_runtime___beginthreadex(CpuState *restrict cpu) {
      * that never runs is, for the program, a thread that ran and exited at
      * once: mark it done at adoption when nothing will run it. Sliced jobs
      * run the trampoline themselves and it sets the flag when they retire. */
-    if (!slice_mode() && !thr_mode() && start == 0x00a7f130u && isaac_is_guest_va(arglist + 11u)) {
+    if (!slice_mode() && !thr_mode() && start == THR_TRAMPOLINE_VA && isaac_is_guest_va(arglist + 11u)) {
         uint32_t tobj = isaac_r32(arglist + 8u);
         if (tobj && isaac_is_guest_va(tobj + 0x20u)) *(uint8_t *)isaac_g(tobj + 0x20u) = 1;
     }
@@ -854,7 +882,7 @@ void imp_api_ms_win_crt_runtime___beginthreadex(CpuState *restrict cpu) {
         g_thr[g_thr_n].fn = fn; g_thr[g_thr_n].arg = arg; g_thr[g_thr_n].handle = h;
         g_thr[g_thr_n].entry = fn2 ? fn2 : fn;
         g_thr[g_thr_n].entry_arg = fn2 ? arg2 : arg;
-        g_thr[g_thr_n].tobj = (start == 0x00a7f130u && isaac_is_guest_va(arglist + 11u)) ? isaac_r32(arglist + 8u) : 0u;
+        g_thr[g_thr_n].tobj = (start == THR_TRAMPOLINE_VA && isaac_is_guest_va(arglist + 11u)) ? isaac_r32(arglist + 8u) : 0u;
         g_thr[g_thr_n].ran = 0; g_thr[g_thr_n].retired = 0;
         g_thr[g_thr_n].slices = 0; g_thr[g_thr_n].yields = 0;
         ++g_thr_n;
