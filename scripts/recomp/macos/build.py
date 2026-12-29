@@ -186,6 +186,10 @@ def stage_input():
 # ----------------------------------------------------------------- analyze --
 
 def stage_analyze():
+    dotted = [part for part in OUT.parts if part.startswith(".")]
+    if dotted:
+        die("Ghidra does not accept a path with a folder that starts with a dot (%s). Move this "
+            "repository somewhere else." % dotted[0])
     env = {"JAVA_HOME": str(next(TC.glob("jdk-21*")) / "Contents" / "Home"),
            "GHIDRA_HOME": str(next(TC.glob("ghidra_*_PUBLIC")))}
     env["PATH"] = env["JAVA_HOME"] + "/bin:" + os.environ["PATH"]
