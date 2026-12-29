@@ -33,8 +33,10 @@ import sys
 from pathlib import Path
 
 RE_FN = re.compile(rb"^void (?:sub_)([0-9a-f]{8})\(")
-RE_DECL = re.compile(rb"^  (uint32_t|uint8_t) [A-Za-z0-9_]+ = .*;$")
-RE_PRO = re.compile(rb"^  (uint32_t|uint8_t) ([A-Za-z0-9_]+) = s->([A-Za-z0-9_]+);$")
+# Every width a root register has: the guard must land after the last local, or
+# its goto jumps over the ones that follow and leaves them uninitialised.
+RE_DECL = re.compile(rb"^  (uint(?:8|16|32|64)_t) [A-Za-z0-9_]+ = .*;$")
+RE_PRO = re.compile(rb"^  (uint(?:8|16|32|64)_t) ([A-Za-z0-9_]+) = s->([A-Za-z0-9_]+);$")
 RE_RV = re.compile(rb"RECOMP_VA\(0x([0-9a-fA-F]{1,8})u\)")
 RE_LBL = re.compile(rb"^L_([0-9a-f]{8}): ;$")
 

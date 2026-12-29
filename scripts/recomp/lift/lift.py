@@ -673,7 +673,11 @@ class FuncEmitter:
             val = ins[2]
             if val.size not in UTYPE:
                 raise LiftError("store size %d unsupported" % val.size)
-            self.emit("MEMW%d(%s, %s);" % (val.size * 8, addr, self.rd(val)))
+            e = self.rd(val)
+            if val.space.name == "register" and \
+                    self.rm.resolve(val.offset, val.size)[0] == "eflags":
+                e += " | 2u"            # PUSHF: SLEIGH drops the always-set bit 1
+            self.emit("MEMW%d(%s, %s);" % (val.size * 8, addr, e))
         elif oc == OpCode.BRANCH:
             t = ins[0]
             if t.space.name == "const":
