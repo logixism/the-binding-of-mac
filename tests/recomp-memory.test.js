@@ -88,7 +88,8 @@ test('the host base is the same number in every place it is spelled', () => {
   const h = readFileSync(hostInc, 'utf8');
   const hostBase = def(h, 'ISAAC_HOST_BASE_VA');
   const rt = readFileSync(join(lift, 'recomp_rt.h'), 'utf8');
-  const lim = rt.match(/#define RECOMP_GUEST_LIMIT (0x[0-9a-fA-F]+)u/);
+  // the #ifndef one: the native macOS build defines its own above it
+  const lim = rt.match(/#ifndef RECOMP_GUEST_LIMIT\s+#define RECOMP_GUEST_LIMIT (0x[0-9a-fA-F]+)u/);
   assert.ok(lim && parseInt(lim[1], 16) === hostBase, 'RECOMP_GUEST_LIMIT (the lifted bound check) equals the host base');
   for (const f of [join(lift, 'build_boot.py'), join(root, 'scripts', 'recomp', 'host', 'build_selftest.py')]) {
     const src = readFileSync(f, 'utf8');

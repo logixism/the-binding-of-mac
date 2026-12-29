@@ -24,7 +24,12 @@ const host = join(root, 'output', 'recomp', 'host');
 const src = join(root, 'scripts', 'recomp', 'host');
 
 const readJson = (p) => JSON.parse(readFileSync(p, 'utf8'));
-const has = (f) => existsSync(join(host, f));
+// The numbers below are v1.9.7.17's. The macOS build (scripts/recomp/macos) puts
+// a newer version's tables in the same place; those are not what is tested here.
+const SIZE_OF_IMAGE = 0x8fe000;
+const otherVersion = existsSync(join(host, 'boot-tables.json')) &&
+  readJson(join(host, 'boot-tables.json')).sizeOfImage !== SIZE_OF_IMAGE;
+const has = (f) => !otherVersion && existsSync(join(host, f));
 
 test('host layer sources exist', () => {
   for (const f of [
